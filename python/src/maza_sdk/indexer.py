@@ -49,6 +49,7 @@ class MazaIndexer:
         retries: int = 2,
         transport=None,
         follow_redirects: bool = False,
+        allow_insecure_http: bool = False,
     ):
         self.http = HttpClient(
             base_url=base_url,
@@ -56,6 +57,7 @@ class MazaIndexer:
             retries=retries,
             transport=transport,
             follow_redirects=follow_redirects,
+            allow_insecure_http=allow_insecure_http,
         )
         self.base_url = self.http.base_url
 

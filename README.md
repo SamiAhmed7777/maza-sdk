@@ -143,9 +143,10 @@ event = pay.webhooks.verify(
   rejects a replay that belongs to a different amount or memo.
 - MazaPay's current `POST /orders` has no server idempotency key. The SDK's
   `idempotencyKey` for `payments.create` is **process-local only** and bound to
-  the request payload. For durable order dedupe, use your own database unique
-  constraint on the order reference and add server-side idempotency to
-  MazaPay.
+  the request payload. A failed request is also cached for that key because a
+  timeout is ambiguous; use a new key after resolving the failure. For durable
+  order dedupe, use your own database unique constraint on the order reference
+  and add server-side idempotency to MazaPay.
 
 ## Wallet quick start
 
@@ -251,6 +252,17 @@ Python exports the same concepts with snake_case names:
   authentication; public order/checkout and indexer reads do not carry it.
   Python refuses redirects by default; when redirects are enabled, the
   Authorization header is stripped on cross-origin redirects.
+- Non-loopback `http://` base URLs are rejected by default. Use HTTPS, or pass
+  `allowInsecureHttp` / `allow_insecure_http` only for a trusted private
+  network.
+- MazaPay's order create/status routes are intentionally public. Anyone who
+  knows an order id can read its status, amount, address, and txid, so do not
+  put secrets in order references and keep ids unguessable.
+- The wallet verifies that each UTXO's address matches its derivation path
+  before signing, and serializes sends per account so concurrent calls cannot
+  double-spend the same UTXOs. Idempotency keys are bound to the request
+  payload; a failed broadcast is cached as the same error, while a
+  pre-broadcast validation failure can be retried after fixing the request.
 - Values cross SDK boundaries as integer satoshis or eight-decimal strings;
   binary floats are not used for money. TypeScript's JSON parser preserves
   oversized numeric fields exactly and converts them to `bigint` at the money

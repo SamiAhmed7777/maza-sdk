@@ -1,4 +1,5 @@
 import unittest
+from threading import Thread
 
 from maza_sdk.errors import MazaBroadcastError, MazaTransportError
 from maza_sdk.indexer import MazaIndexer
@@ -146,6 +147,64 @@ class WalletAccountTests(unittest.TestCase):
                 to_address=wallet.get_address(1, 0),
                 amount_maza="2",
                 utxos=[utxo_for(wallet, 100000)],
+            )
+
+    def test_concurrent_same_key_broadcasts_once(self):
+        wallet = Wallet.from_mnemonic(MNEMONIC)
+        calls = []
+
+        class Indexer:
+            def broadcast(self, raw_hex):
+                calls.append(raw_hex)
+                return {"txid": txid_of(bytes.fromhex(raw_hex))}
+
+        account = WalletAccount(wallet=wallet, indexer=Indexer())
+        options = {
+            "to_address": wallet.get_address(1, 0),
+            "amount_maza": "0.0004",
+            "utxos": [utxo_for(wallet, 100000)],
+            "idempotency_key": "concurrent-key",
+        }
+        results = []
+
+        def run():
+            results.append(account.send(**options))
+
+        threads = [Thread(target=run), Thread(target=run)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        self.assertEqual(len(results), 2)
+        self.assertEqual(results[0].txid, results[1].txid)
+        self.assertEqual(len(calls), 1)
+
+    def test_utxo_ownership_mismatch_refused(self):
+        wallet = Wallet.from_mnemonic(MNEMONIC)
+        account = WalletAccount(wallet=wallet, indexer=object())
+        bad = utxo_for(wallet, 100000)
+        bad["key_index"] = 1
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            account.create_transaction(
+                to_address=wallet.get_address(1, 0),
+                amount_maza="0.0004",
+                utxos=[bad],
+            )
+
+    def test_indexer_shaped_utxo_missing_ownership_fields(self):
+        wallet = Wallet.from_mnemonic(MNEMONIC)
+        account = WalletAccount(wallet=wallet, indexer=object())
+        with self.assertRaisesRegex(ValueError, "ownership fields"):
+            account.send(
+                to_address=wallet.get_address(1, 0),
+                amount_maza="0.0004",
+                utxos=[{
+                    "txid": "ab" * 32,
+                    "vout": 0,
+                    "value_sats": 100000,
+                    "height": 1,
+                }],
+                idempotency_key="raw-utxo",
             )
 
     def test_dust_and_max_money_refused(self):

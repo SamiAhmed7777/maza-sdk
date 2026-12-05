@@ -47,6 +47,10 @@ class WalletTests(unittest.TestCase):
                 derivation="mazacore ",
             )
 
+    def test_truncated_seed_rejected(self):
+        with self.assertRaisesRegex(ValueError, "16..64"):
+            Wallet.from_seed(b"\x00" * 15)
+
 
 if __name__ == "__main__":
     unittest.main()

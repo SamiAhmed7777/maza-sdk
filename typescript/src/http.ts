@@ -19,6 +19,8 @@ export interface HttpClientOptions {
   fetch?: typeof fetch;
   timeoutMs?: number;
   retries?: number;
+  /** Allow a non-loopback http:// base URL. Defaults to false. */
+  allowInsecureHttp?: boolean;
 }
 
 export interface RequestOptions {
@@ -38,6 +40,22 @@ export class HttpClient {
   constructor(options: HttpClientOptions) {
     if (!options.baseUrl || !/^https?:\/\//.test(options.baseUrl)) {
       throw new MazaValidationError("baseUrl must be an http(s) URL");
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(options.baseUrl);
+    } catch (error) {
+      throw new MazaValidationError("baseUrl must be a valid URL", { cause: error });
+    }
+    const loopback =
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "::1" ||
+      parsed.hostname === "[::1]";
+    if (parsed.protocol === "http:" && !loopback && options.allowInsecureHttp !== true) {
+      throw new MazaValidationError(
+        "https is required for non-loopback base URLs; set allowInsecureHttp to override",
+      );
     }
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
     this.token = options.token;

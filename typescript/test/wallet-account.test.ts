@@ -195,4 +195,48 @@ describe("WalletAccount", () => {
       .rejects.toThrow(/different payment/);
     expect(broadcasts).toBe(1);
   });
+
+  it("broadcasts once for concurrent sends with the same key", async () => {
+    let broadcasts = 0;
+    const wallet = Wallet.fromMnemonic(mnemonic);
+    const indexer = {
+      getWallet: async () => ({ height: 1, addresses: {} }),
+      broadcast: async (rawHex: string) => {
+        broadcasts++;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return { txid: txidOf(hexToBytes(rawHex)) };
+      },
+    } as unknown as MazaIndexer;
+    const account = new WalletAccount({
+      wallet,
+      indexer,
+      receivingAddressCount: 1,
+      changeAddressCount: 1,
+    });
+    const options = {
+      toAddress: wallet.getAddress(1, 0),
+      amountMaza: "0.0004",
+      utxos: [utxoFor(wallet, 100000n)],
+      idempotencyKey: "concurrent-key",
+    };
+    const [first, second] = await Promise.all([
+      account.send(options),
+      account.send(options),
+    ]);
+    expect(first.txid).toBe(second.txid);
+    expect(broadcasts).toBe(1);
+  });
+
+  it("refuses UTXOs whose address does not match the key path", async () => {
+    const { wallet, account } = makeAccount([]);
+    const foreign = Wallet.fromMnemonic(
+      "legal winner thank year wave sausage worth useful legal winner thank yellow",
+    );
+    const badUtxo = { ...utxoFor(wallet, 100000n), address: foreign.getAddress(0, 0) };
+    await expect(account.createTransaction({
+      toAddress: wallet.getAddress(1, 0),
+      amountMaza: "0.0004",
+      utxos: [badUtxo],
+    })).rejects.toThrow(/does not match/);
+  });
 });

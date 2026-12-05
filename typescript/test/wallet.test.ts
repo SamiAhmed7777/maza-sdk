@@ -50,4 +50,8 @@ describe("Wallet keys and addresses", () => {
     expect(() => Wallet.fromSeed(seed, { derivation: "mazacore " as "bip44" }))
       .toThrow(/unknown derivation/);
   });
+
+  it("rejects truncated seeds", () => {
+    expect(() => Wallet.fromSeed(new Uint8Array(15))).toThrow(/16\.\.64/);
+  });
 });

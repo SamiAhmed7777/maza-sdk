@@ -60,5 +60,7 @@ MAZA_INDEXER_URL=https://indexer.example.org \
   python examples/python_wallet.py
 ```
 
-The wallet examples print a new mnemonic so the flow is visible. Real
-applications must show it once, require an offline backup, and never log it.
+The wallet examples print only the first address by default. Set
+`MAZA_SHOW_MNEMONIC=1` to print the new test wallet's recovery phrase once for
+an offline backup. Real applications must show it once, require an offline
+backup, and never log it.

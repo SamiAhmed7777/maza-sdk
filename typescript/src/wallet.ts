@@ -83,6 +83,9 @@ export class Wallet {
   }
 
   static fromSeed(seed: Uint8Array, options: WalletOptions = {}): Wallet {
+    if (!(seed instanceof Uint8Array) || seed.length < 16 || seed.length > 64) {
+      throw new MazaValidationError("seed must be 16..64 bytes");
+    }
     const network = options.network ?? MAINNET;
     const account = options.account ?? 0;
     if (!Number.isInteger(account) || account < 0) {
@@ -158,6 +161,7 @@ export class WalletAccount {
     string,
     { fingerprint: string; promise: Promise<SignedTransaction> }
   >();
+  private sendQueue: Promise<unknown> = Promise.resolve();
 
   constructor(options: WalletAccountOptions) {
     this.wallet = options.wallet;
@@ -232,6 +236,11 @@ export class WalletAccount {
     for (let attempt = 0; attempt < 6; attempt++) {
       const selected = this.selectUtxos(available, amountSats + feeGuess);
       const total = selected.reduce((sum, utxo) => sum + utxo.valueSats, 0n);
+      for (const utxo of selected) {
+        if (this.wallet.getAddress(utxo.keyIndex, utxo.keyChain) !== utxo.address) {
+          throw new MazaValidationError("UTXO address does not match its key path");
+        }
+      }
       const changeAddress = this.wallet.getAddress(changeKeyIndex, 1);
       const paymentScript = p2pkhScriptFromAddress(options.toAddress, this.wallet.network);
       const changeScript = p2pkhScriptFromAddress(changeAddress, this.wallet.network);
@@ -283,37 +292,47 @@ export class WalletAccount {
       });
     }
 
-    async send(options: SendOptions): Promise<SignedTransaction> {
-      const fingerprint = this.sendFingerprint(options);
-      if (options.idempotencyKey) {
-        const cached = this.sendCache.get(options.idempotencyKey);
-        if (cached) {
-          if (cached.fingerprint !== fingerprint) {
-            throw new MazaValidationError(
-              "idempotency key was already used for a different payment",
-            );
-          }
-          return cached.promise;
-        }
+    private async performSend(options: SendOptions): Promise<SignedTransaction> {
+    const signed = await this.createTransaction(options);
+    try {
+      const result = await this.indexer.broadcast(signed.rawHex);
+      if (result.txid !== signed.txid) {
+        throw new MazaBroadcastError(signed.txid, signed.rawHex, {
+          cause: new Error(`indexer returned ${result.txid}`),
+        });
       }
-      const signed = await this.createTransaction(options);
-      const request = (async () => {
-        try {
-          const result = await this.indexer.broadcast(signed.rawHex);
-          if (result.txid !== signed.txid) {
-            throw new MazaBroadcastError(signed.txid, signed.rawHex, {
-              cause: new Error(`indexer returned ${result.txid}`),
-            });
-          }
-          return signed;
-        } catch (error) {
-          if (error instanceof MazaBroadcastError) throw error;
-          throw new MazaBroadcastError(signed.txid, signed.rawHex, { cause: error });
-        }
-      })();
-      if (options.idempotencyKey) {
-        this.sendCache.set(options.idempotencyKey, { fingerprint, promise: request });
-      }
-      return request;
+      return signed;
+    } catch (error) {
+      if (error instanceof MazaBroadcastError) throw error;
+      throw new MazaBroadcastError(signed.txid, signed.rawHex, { cause: error });
     }
   }
+
+  async send(options: SendOptions): Promise<SignedTransaction> {
+    const fingerprint = this.sendFingerprint(options);
+    if (options.idempotencyKey) {
+      const cached = this.sendCache.get(options.idempotencyKey);
+      if (cached) {
+        if (cached.fingerprint !== fingerprint) {
+          throw new MazaValidationError(
+            "idempotency key was already used for a different payment",
+          );
+        }
+        return cached.promise;
+      }
+    }
+    const request = this.sendQueue.then(() => this.performSend(options));
+    this.sendQueue = request.catch(() => undefined);
+    if (options.idempotencyKey) {
+      const key = options.idempotencyKey;
+      this.sendCache.set(key, { fingerprint, promise: request });
+      request.catch((error) => {
+        if (error instanceof MazaValidationError) {
+          const cached = this.sendCache.get(key);
+          if (cached?.promise === request) this.sendCache.delete(key);
+        }
+      });
+    }
+    return request;
+  }
+}

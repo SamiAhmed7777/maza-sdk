@@ -1,3 +1,4 @@
+import { sha256 } from "@noble/hashes/sha2.js";
 import { MazaValidationError, MazaWebhookVerificationError } from "./errors.js";
 import { HttpClient, type HttpClientOptions } from "./http.js";
 import { normalizeUsd, formatSatsToMaza, parseMazaToSats } from "./money.js";
@@ -301,10 +302,12 @@ function headerValue(headers: Record<string, string> | Headers, name: string): s
 }
 
 function constantTimeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let difference = 0;
-  for (let index = 0; index < a.length; index++) {
-    difference |= a.charCodeAt(index) ^ b.charCodeAt(index);
+  const encoder = new TextEncoder();
+  const left = sha256(encoder.encode(a));
+  const right = sha256(encoder.encode(b));
+  let difference = a.length ^ b.length;
+  for (let index = 0; index < left.length; index++) {
+    difference |= left[index]! ^ right[index]!;
   }
   return difference === 0;
 }

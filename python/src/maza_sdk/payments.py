@@ -266,10 +266,12 @@ class WebhooksApi:
 
     def verify(self, payload, headers, token: str) -> MazaWebhookEvent:
         authorization = self._header(headers, "authorization")
-        if not authorization or not hmac.compare_digest(
-            authorization,
-            f"Bearer {token}",
-        ):
+        try:
+            provided = str(authorization).encode("ascii")
+            expected = f"Bearer {token}".encode("ascii")
+        except UnicodeEncodeError as exc:
+            raise MazaWebhookVerificationError("webhook bearer token mismatch") from exc
+        if not authorization or not hmac.compare_digest(provided, expected):
             raise MazaWebhookVerificationError("webhook bearer token mismatch")
         if isinstance(payload, str):
             try:
@@ -311,6 +313,7 @@ class MazaPay:
         retries: int = 2,
         transport=None,
         follow_redirects: bool = False,
+        allow_insecure_http: bool = False,
     ):
         http = HttpClient(
             base_url=base_url,
@@ -319,6 +322,7 @@ class MazaPay:
             retries=retries,
             transport=transport,
             follow_redirects=follow_redirects,
+            allow_insecure_http=allow_insecure_http,
         )
         self.payments = PaymentsApi(http)
         self.payment_links = PaymentLinksApi(http)

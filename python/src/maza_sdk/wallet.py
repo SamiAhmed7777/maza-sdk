@@ -1,4 +1,5 @@
 import json
+import threading
 from dataclasses import dataclass
 
 from bip_utils import (
@@ -81,7 +82,9 @@ class Wallet:
             raise MazaValidationError("account must be a non-negative integer")
         if derivation not in ("bip44", "mazacore"):
             raise MazaValidationError("unknown derivation scheme")
-        return cls(Bip32Slip10Secp256k1.FromSeed(seed), network, account, derivation)
+        if not isinstance(seed, (bytes, bytearray)) or not 16 <= len(seed) <= 64:
+            raise MazaValidationError("seed must be 16..64 bytes")
+        return cls(Bip32Slip10Secp256k1.FromSeed(bytes(seed)), network, account, derivation)
 
     def _node_at(self, key_chain: int, key_index: int):
         if not isinstance(key_index, int) or key_index < 0:
@@ -140,6 +143,7 @@ class WalletAccount:
         self.receiving_address_count = receiving_address_count
         self.change_address_count = change_address_count
         self._send_cache: dict[str, tuple[str, SignedTransaction | Exception]] = {}
+        self._send_lock = threading.Lock()
 
     def _address_map(self) -> dict[str, tuple[int, int]]:
         addresses = {}
@@ -178,15 +182,29 @@ class WalletAccount:
     def _coerce_utxo(value) -> WalletUtxo:
         if isinstance(value, WalletUtxo):
             return value
-        return WalletUtxo(
-            txid=str(value["txid"]),
-            vout=int(value["vout"]),
-            value_sats=int(value["value_sats"]),
-            address=str(value["address"]),
-            key_index=int(value["key_index"]),
-            key_chain=int(value["key_chain"]),
-            height=value.get("height"),
-        )
+        if not isinstance(value, dict):
+            raise MazaValidationError("UTXO must be a mapping")
+        missing = [
+            key for key in ("txid", "vout", "value_sats", "address", "key_index", "key_chain")
+            if key not in value
+        ]
+        if missing:
+            raise MazaValidationError(
+                "UTXO is missing wallet ownership fields; use "
+                "WalletAccount.get_utxos() or supply address, key_index, key_chain"
+            )
+        try:
+            return WalletUtxo(
+                txid=str(value["txid"]),
+                vout=int(value["vout"]),
+                value_sats=int(value["value_sats"]),
+                address=str(value["address"]),
+                key_index=int(value["key_index"]),
+                key_chain=int(value["key_chain"]),
+                height=value.get("height"),
+            )
+        except (TypeError, ValueError) as exc:
+            raise MazaValidationError("invalid UTXO field") from exc
 
     @staticmethod
     def _select_utxos(utxos: list[WalletUtxo], target: int) -> list[WalletUtxo]:
@@ -222,6 +240,11 @@ class WalletAccount:
         for _ in range(6):
             selected = self._select_utxos(available, amount_sats + fee_guess)
             total = sum(item.value_sats for item in selected)
+            for item in selected:
+                if self.wallet.get_address(item.key_index, item.key_chain) != item.address:
+                    raise MazaValidationError(
+                        "UTXO address does not match its key path"
+                    )
             change_address = self.wallet.get_address(change_key_index, 1)
             payment_script = p2pkh_script_from_address(to_address, self.wallet.network)
             change_script = p2pkh_script_from_address(change_address, self.wallet.network)
@@ -293,6 +316,25 @@ class WalletAccount:
         )
 
     def send(
+        self,
+        to_address: str,
+        amount_maza: str,
+        fee_rate_per_k: int = 10_000,
+        utxos=None,
+        change_key_index: int = 0,
+        idempotency_key: str | None = None,
+    ) -> SignedTransaction:
+        with self._send_lock:
+            return self._send_locked(
+                to_address=to_address,
+                amount_maza=amount_maza,
+                fee_rate_per_k=fee_rate_per_k,
+                utxos=utxos,
+                change_key_index=change_key_index,
+                idempotency_key=idempotency_key,
+            )
+
+    def _send_locked(
         self,
         to_address: str,
         amount_maza: str,

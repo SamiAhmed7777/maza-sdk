@@ -1,7 +1,12 @@
 import json
 import unittest
 
-from maza_sdk.errors import MazaApiError, MazaAuthError, MazaValidationError
+from maza_sdk.errors import (
+    MazaApiError,
+    MazaAuthError,
+    MazaValidationError,
+    MazaWebhookVerificationError,
+)
 from maza_sdk.http import HttpResponse
 from maza_sdk.payments import MazaPay
 
@@ -119,6 +124,20 @@ class PaymentTests(unittest.TestCase):
         pay = MazaPay(base_url="https://pay.example", transport=transport)
         with self.assertRaises(MazaApiError):
             pay.payments.create(usd_amount="25")
+
+    def test_non_ascii_webhook_authorization_is_rejected(self):
+        pay = MazaPay(base_url="https://pay.example", transport=FakeTransport([]))
+        payload = {
+            "service": "mazapay",
+            "event": "deposit_confirmed",
+            "order_id": "ord_123",
+        }
+        with self.assertRaises(MazaWebhookVerificationError):
+            pay.webhooks.verify(
+                payload=payload,
+                headers={"authorization": "Bearer é"},
+                token="secret",
+            )
 
     def test_no_post_retry(self):
         transport = FakeTransport([(500, {"error": "boom"})])

@@ -84,9 +84,18 @@ class HttpClient:
         retries: int = 2,
         transport: Transport | None = None,
         follow_redirects: bool = False,
+        allow_insecure_http: bool = False,
     ):
         if not base_url or not base_url.startswith(("http://", "https://")):
             raise MazaValidationError("base_url must be an http(s) URL")
+        parsed = urllib.parse.urlsplit(base_url)
+        host = parsed.hostname or ""
+        loopback = host in ("localhost", "127.0.0.1", "::1")
+        if parsed.scheme == "http" and not loopback and not allow_insecure_http:
+            raise MazaValidationError(
+                "https is required for non-loopback base URLs; "
+                "set allow_insecure_http to override"
+            )
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.timeout = timeout

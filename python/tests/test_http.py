@@ -2,8 +2,8 @@ import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
 
-from maza_sdk.errors import MazaTransportError
-from maza_sdk.http import UrllibTransport
+from maza_sdk.errors import MazaTransportError, MazaValidationError
+from maza_sdk.http import HttpClient, UrllibTransport
 
 
 class _RedirectHandler(BaseHTTPRequestHandler):
@@ -86,6 +86,14 @@ class HttpTransportTests(unittest.TestCase):
             target.shutdown()
             target.server_close()
             target_thread.join(timeout=5)
+
+    def test_plaintext_http_policy(self):
+        with self.assertRaisesRegex(MazaValidationError, "https"):
+            HttpClient(base_url="http://pay.example")
+        self.assertIsNotNone(HttpClient(base_url="http://127.0.0.1:8443"))
+        self.assertIsNotNone(
+            HttpClient(base_url="http://pay.example", allow_insecure_http=True)
+        )
 
 
 if __name__ == "__main__":
