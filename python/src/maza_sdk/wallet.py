@@ -1,3 +1,4 @@
+import json
 from dataclasses import dataclass
 
 from bip_utils import (
@@ -138,7 +139,7 @@ class WalletAccount:
         self.indexer = indexer
         self.receiving_address_count = receiving_address_count
         self.change_address_count = change_address_count
-        self._send_cache: dict[str, SignedTransaction | Exception] = {}
+        self._send_cache: dict[str, tuple[str, SignedTransaction | Exception]] = {}
 
     def _address_map(self) -> dict[str, tuple[int, int]]:
         addresses = {}
@@ -258,6 +259,39 @@ class WalletAccount:
             fee_guess = actual_fee
         raise MazaValidationError("fee calculation did not converge")
 
+    def _send_fingerprint(
+        self,
+        to_address: str,
+        amount_maza: str,
+        fee_rate_per_k: int,
+        utxos,
+        change_key_index: int,
+    ) -> str:
+        utxo_data = None
+        if utxos is not None:
+            utxo_data = []
+            for item in utxos:
+                utxo = self._coerce_utxo(item)
+                utxo_data.append({
+                    "txid": utxo.txid,
+                    "vout": utxo.vout,
+                    "value_sats": utxo.value_sats,
+                    "address": utxo.address,
+                    "key_index": utxo.key_index,
+                    "key_chain": utxo.key_chain,
+                })
+        return json.dumps(
+            {
+                "to_address": to_address,
+                "amount_maza": amount_maza,
+                "fee_rate_per_k": fee_rate_per_k,
+                "change_key_index": change_key_index,
+                "utxos": utxo_data,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+
     def send(
         self,
         to_address: str,
@@ -267,11 +301,24 @@ class WalletAccount:
         change_key_index: int = 0,
         idempotency_key: str | None = None,
     ) -> SignedTransaction:
+        if utxos is not None:
+            utxos = list(utxos)
+        fingerprint = self._send_fingerprint(
+            to_address,
+            amount_maza,
+            fee_rate_per_k,
+            utxos,
+            change_key_index,
+        )
         if idempotency_key and idempotency_key in self._send_cache:
-            cached = self._send_cache[idempotency_key]
-            if isinstance(cached, Exception):
-                raise cached
-            return cached
+            stored_fingerprint, outcome = self._send_cache[idempotency_key]
+            if stored_fingerprint != fingerprint:
+                raise MazaValidationError(
+                    "idempotency key was already used for a different payment"
+                )
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
         signed = self.create_transaction(
             to_address=to_address,
             amount_maza=amount_maza,
@@ -284,11 +331,11 @@ class WalletAccount:
         except Exception as exc:
             if isinstance(exc, MazaBroadcastError):
                 if idempotency_key:
-                    self._send_cache[idempotency_key] = exc
+                    self._send_cache[idempotency_key] = (fingerprint, exc)
                 raise
             wrapped = MazaBroadcastError(signed.txid, signed.raw_hex, str(exc))
             if idempotency_key:
-                self._send_cache[idempotency_key] = wrapped
+                self._send_cache[idempotency_key] = (fingerprint, wrapped)
             raise wrapped from exc
         if result.get("txid") != signed.txid:
             wrapped = MazaBroadcastError(
@@ -297,8 +344,8 @@ class WalletAccount:
                 f"indexer returned {result.get('txid')}",
             )
             if idempotency_key:
-                self._send_cache[idempotency_key] = wrapped
+                self._send_cache[idempotency_key] = (fingerprint, wrapped)
             raise wrapped
         if idempotency_key:
-            self._send_cache[idempotency_key] = signed
+            self._send_cache[idempotency_key] = (fingerprint, signed)
         return signed

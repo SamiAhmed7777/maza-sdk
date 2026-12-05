@@ -6,6 +6,10 @@ tests: payment examples need a MazaPay server, and wallet examples need an
 indexer. Run the TypeScript/Python test suites for the offline verification
 path.
 
+Wallet examples print only the first address by default. Set
+`MAZA_SHOW_MNEMONIC=1` if you explicitly want the new test wallet's recovery
+phrase printed for an offline backup.
+
 ## TypeScript
 
 Build first:

@@ -70,6 +70,35 @@ class IndexerTests(unittest.TestCase):
         self.assertEqual(len(transport.calls), 1)
         self.assertEqual(transport.calls[0]["method"], "POST")
 
+    def test_path_segments_are_encoded(self):
+        transport = FakeTransport([
+            (200, {"address": "a", "balance_sats": 0, "tx_count": 0, "truncated": False, "txs": []}),
+            (200, {"txid": "t"}),
+            (200, {"height": 1}),
+            (200, {"height": 1}),
+        ])
+        indexer = MazaIndexer(base_url="https://idx.example", transport=transport)
+        indexer.get_address("a/b?c#d")
+        indexer.get_transaction("..")
+        indexer.get_block("x/y")
+        indexer.get_proof(1, "x/y")
+        self.assertEqual(
+            transport.calls[0]["url"],
+            "https://idx.example/api/v0/address/a%2Fb%3Fc%23d",
+        )
+        self.assertEqual(
+            transport.calls[1]["url"],
+            "https://idx.example/api/v0/tx/%2E%2E",
+        )
+        self.assertEqual(
+            transport.calls[2]["url"],
+            "https://idx.example/api/v0/block/x%2Fy",
+        )
+        self.assertEqual(
+            transport.calls[3]["url"],
+            "https://idx.example/api/v0/proof/1/x%2Fy",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

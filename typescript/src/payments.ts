@@ -1,6 +1,7 @@
 import { MazaValidationError, MazaWebhookVerificationError } from "./errors.js";
 import { HttpClient, type HttpClientOptions } from "./http.js";
 import { normalizeUsd, formatSatsToMaza, parseMazaToSats } from "./money.js";
+import { encodePathSegment } from "./paths.js";
 
 export interface MazaPayOptions extends HttpClientOptions {}
 
@@ -169,29 +170,35 @@ export function mapPaymentLink(raw: Record<string, unknown>): PaymentLink {
 }
 
 class PaymentsApi {
-  private readonly idempotencyCache = new Map<string, Promise<Payment>>();
+  private readonly idempotencyCache = new Map<
+    string,
+    { fingerprint: string; promise: Promise<Payment> }
+  >();
 
   constructor(private readonly http: HttpClient) {}
 
   async create(input: CreatePaymentInput): Promise<Payment> {
-    if (input.idempotencyKey && this.idempotencyCache.has(input.idempotencyKey)) {
-      return this.idempotencyCache.get(input.idempotencyKey)!;
-    }
     const body: Record<string, unknown> = { usd_amount: normalizeUsd(input.usdAmount) };
     if (input.reference !== undefined) body.ref = input.reference;
     if (input.vendorId !== undefined) body.vendor_id = input.vendorId;
+    const fingerprint = JSON.stringify(body);
+    if (input.idempotencyKey) {
+      const cached = this.idempotencyCache.get(input.idempotencyKey);
+      if (cached) {
+        if (cached.fingerprint !== fingerprint) {
+          throw new MazaValidationError(
+            "idempotency key was already used for a different payment",
+          );
+        }
+        return cached.promise;
+      }
+    }
     const request = this.http.request<Record<string, unknown>>("/orders", {
       method: "POST",
       body,
     }).then(mapPayment);
     if (input.idempotencyKey) {
-      this.idempotencyCache.set(input.idempotencyKey, request);
-      try {
-        return await request;
-      } catch (error) {
-        this.idempotencyCache.delete(input.idempotencyKey);
-        throw error;
-      }
+      this.idempotencyCache.set(input.idempotencyKey, { fingerprint, promise: request });
     }
     return request;
   }
@@ -199,7 +206,7 @@ class PaymentsApi {
   async get(id: string): Promise<Payment> {
     if (!id) throw new MazaValidationError("payment id is required");
     const raw = await this.http.request<Record<string, unknown>>(
-      `/orders/${encodeURIComponent(id)}`,
+      `/orders/${encodePathSegment(id)}`,
     );
     return mapPayment(raw);
   }
@@ -220,17 +227,39 @@ class PaymentsApi {
 }
 
 class PaymentLinksApi {
+  private readonly idempotencyFingerprints = new Map<string, string>();
+
   constructor(private readonly http: HttpClient) {}
 
   async create(input: CreatePaymentLinkInput): Promise<CreatedPaymentLink> {
     const body: Record<string, unknown> = { usd_amount: normalizeUsd(input.usdAmount) };
     if (input.memo !== undefined) body.memo = input.memo;
     if (input.idempotencyKey !== undefined) body.idempotency_key = input.idempotencyKey;
+    const fingerprint = JSON.stringify(body);
+    if (input.idempotencyKey !== undefined) {
+      const previous = this.idempotencyFingerprints.get(input.idempotencyKey);
+      if (previous !== undefined && previous !== fingerprint) {
+        throw new MazaValidationError(
+          "idempotency key was already used for a different payment link",
+        );
+      }
+      this.idempotencyFingerprints.set(input.idempotencyKey, fingerprint);
+    }
     const { status, body: raw } = await this.http.requestWithStatus<Record<string, unknown>>(
       "/links",
       { method: "POST", body, auth: true },
     );
-    return { link: mapPaymentLink(raw), created: status === 201 };
+    const link = mapPaymentLink(raw);
+    if (
+      input.idempotencyKey !== undefined &&
+      (link.usdAmount !== normalizeUsd(input.usdAmount) ||
+        link.memo !== (input.memo ?? ""))
+    ) {
+      throw new MazaValidationError(
+        "idempotency key was already used for a different payment link",
+      );
+    }
+    return { link, created: status === 201 };
   }
 
   async list(): Promise<PaymentLink[]> {
@@ -243,7 +272,7 @@ class PaymentLinksApi {
   async deactivate(id: string): Promise<{ status: string }> {
     if (!id) throw new MazaValidationError("payment link id is required");
     return this.http.request<{ status: string }>(
-      `/links/${encodeURIComponent(id)}/deactivate`,
+      `/links/${encodePathSegment(id)}/deactivate`,
       { method: "POST", body: {}, auth: true },
     );
   }
@@ -255,7 +284,7 @@ class CheckoutApi {
   async create(linkId: string): Promise<Payment> {
     if (!linkId) throw new MazaValidationError("payment link id is required");
     const raw = await this.http.request<Record<string, unknown>>(
-      `/pay/${encodeURIComponent(linkId)}/checkout`,
+      `/pay/${encodePathSegment(linkId)}/checkout`,
       { method: "POST", body: {}, auth: false },
     );
     return mapPayment(raw);

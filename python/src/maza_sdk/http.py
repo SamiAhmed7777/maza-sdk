@@ -1,6 +1,7 @@
 import json
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Callable
@@ -27,14 +28,49 @@ class HttpResponse:
 Transport = Callable[[str, str, dict, bytes | None, float], HttpResponse]
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Follow redirects but never forward Authorization across origins."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is None:
+            return None
+        old = urllib.parse.urlsplit(req.full_url)
+        new = urllib.parse.urlsplit(newurl)
+        old_origin = (old.scheme, old.hostname, old.port)
+        new_origin = (new.scheme, new.hostname, new.port)
+        if old_origin != new_origin:
+            for header_map in (redirected.headers, redirected.unredirected_hdrs):
+                for key in list(header_map):
+                    if key.lower() == "authorization":
+                        header_map.pop(key, None)
+        return redirected
+
+
 class UrllibTransport:
+    def __init__(self, follow_redirects: bool = False):
+        handler = _SafeRedirectHandler() if follow_redirects else _NoRedirectHandler()
+        self._opener = urllib.request.build_opener(handler)
+
     def __call__(self, method, url, headers, body, timeout):
         request = urllib.request.Request(url, data=body, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with self._opener.open(request, timeout=timeout) as response:
                 return HttpResponse(response.status, dict(response.headers), response.read())
         except urllib.error.HTTPError as exc:
+            if 300 <= exc.code < 400:
+                exc.close()
+                raise MazaTransportError(
+                    f"{method} {url} redirect refused; refusing to forward credentials"
+                ) from exc
             return HttpResponse(exc.code, dict(exc.headers or {}), exc.read())
+        except MazaTransportError:
+            raise
         except Exception as exc:
             raise MazaTransportError(f"{method} {url} transport failed: {exc}") from exc
 
@@ -47,6 +83,7 @@ class HttpClient:
         timeout: float = 15.0,
         retries: int = 2,
         transport: Transport | None = None,
+        follow_redirects: bool = False,
     ):
         if not base_url or not base_url.startswith(("http://", "https://")):
             raise MazaValidationError("base_url must be an http(s) URL")
@@ -54,7 +91,7 @@ class HttpClient:
         self.token = token
         self.timeout = timeout
         self.retries = retries
-        self.transport = transport or UrllibTransport()
+        self.transport = transport or UrllibTransport(follow_redirects=follow_redirects)
 
     def request_with_status(
         self,
@@ -67,7 +104,7 @@ class HttpClient:
         if auth is True and not self.token:
             raise MazaValidationError("this endpoint requires an API token")
         request_headers = dict(headers or {})
-        if self.token and auth is not False:
+        if self.token and auth is True:
             request_headers["authorization"] = f"Bearer {self.token}"
         payload = None
         if body is not None:

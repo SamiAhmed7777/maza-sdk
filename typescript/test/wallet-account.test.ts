@@ -167,4 +167,32 @@ describe("WalletAccount", () => {
     expect(second).toBe(first);
     expect(broadcasts).toBe(1);
   });
+
+  it("rejects idempotency-key reuse with a different payment", async () => {
+    let broadcasts = 0;
+    const wallet = Wallet.fromMnemonic(mnemonic);
+    const indexer = {
+      getWallet: async () => ({ height: 1, addresses: {} }),
+      broadcast: async (rawHex: string) => {
+        broadcasts++;
+        return { txid: txidOf(hexToBytes(rawHex)) };
+      },
+    } as unknown as MazaIndexer;
+    const account = new WalletAccount({
+      wallet,
+      indexer,
+      receivingAddressCount: 1,
+      changeAddressCount: 1,
+    });
+    const base = {
+      toAddress: wallet.getAddress(1, 0),
+      amountMaza: "0.0004",
+      utxos: [utxoFor(wallet, 100000n)],
+      idempotencyKey: "same-payment",
+    };
+    await account.send(base);
+    await expect(account.send({ ...base, amountMaza: "0.0005" }))
+      .rejects.toThrow(/different payment/);
+    expect(broadcasts).toBe(1);
+  });
 });

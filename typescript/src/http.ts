@@ -58,7 +58,7 @@ export class HttpClient {
       throw new MazaValidationError("this endpoint requires an API token");
     }
     const headers: Record<string, string> = { ...(options.headers ?? {}) };
-    if (this.token && options.auth !== false) {
+    if (this.token && options.auth === true) {
       headers.authorization = `Bearer ${this.token}`;
     }
     let body: string | undefined;

@@ -117,6 +117,27 @@ class WalletAccountTests(unittest.TestCase):
         self.assertIs(first.exception, second.exception)
         self.assertEqual(len(calls), 1)
 
+    def test_send_idempotency_payload_mismatch(self):
+        wallet = Wallet.from_mnemonic(MNEMONIC)
+        calls = []
+
+        class Indexer:
+            def broadcast(self, raw_hex):
+                calls.append(raw_hex)
+                return {"txid": txid_of(bytes.fromhex(raw_hex))}
+
+        account = WalletAccount(wallet=wallet, indexer=Indexer())
+        options = {
+            "to_address": wallet.get_address(1, 0),
+            "amount_maza": "0.0004",
+            "utxos": [utxo_for(wallet, 100000)],
+            "idempotency_key": "same-payment",
+        }
+        account.send(**options)
+        with self.assertRaisesRegex(ValueError, "different payment"):
+            account.send(**{**options, "amount_maza": "0.0005"})
+        self.assertEqual(len(calls), 1)
+
     def test_insufficient_funds(self):
         wallet = Wallet.from_mnemonic(MNEMONIC)
         account = WalletAccount(wallet=wallet, indexer=object())

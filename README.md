@@ -139,11 +139,13 @@ event = pay.webhooks.verify(
 ### Idempotency, honestly stated
 
 - Payment **links** use MazaPay's server-side `idempotency_key`: repeating the
-  key returns the same link.
+  key returns the same link. The SDK also binds keys to the request payload and
+  rejects a replay that belongs to a different amount or memo.
 - MazaPay's current `POST /orders` has no server idempotency key. The SDK's
-  `idempotencyKey` for `payments.create` is **process-local only**. For durable
-  order dedupe, use your own database unique constraint on the order reference
-  and add server-side idempotency to MazaPay.
+  `idempotencyKey` for `payments.create` is **process-local only** and bound to
+  the request payload. For durable order dedupe, use your own database unique
+  constraint on the order reference and add server-side idempotency to
+  MazaPay.
 
 ## Wallet quick start
 
@@ -245,7 +247,10 @@ Python exports the same concepts with snake_case names:
 ## Security notes
 
 - Keep the MazaPay API token on your server. Never ship it in browser or
-  mobile code.
+  mobile code. The SDK only attaches it to endpoints that require
+  authentication; public order/checkout and indexer reads do not carry it.
+  Python refuses redirects by default; when redirects are enabled, the
+  Authorization header is stripped on cross-origin redirects.
 - Values cross SDK boundaries as integer satoshis or eight-decimal strings;
   binary floats are not used for money. TypeScript's JSON parser preserves
   oversized numeric fields exactly and converts them to `bigint` at the money
@@ -253,14 +258,17 @@ Python exports the same concepts with snake_case names:
   safe-integer range.
 - The wallet refuses non-P2PKH inputs, duplicate inputs, output totals above
   MAX_MONEY, and payment outputs below the 546-sat P2PKH dust threshold.
+- Idempotency keys are bound to the request payload. Reusing a key for a
+  different payment raises instead of returning an unrelated result. A failed
+  broadcast is cached as the same error, so retrying that key cannot submit a
+  second transaction.
 - Keep mnemonics and private keys out of logs. `Wallet.getPrivateKey` and
   `getWif` are explicit escape hatches; prefer `signTransaction`.
 - The indexer is untrusted for balances unless you also verify proofs. The
   SDK exposes `getProof`; a future release should verify Merkle proofs against
   independently sourced headers.
 - A broadcast timeout is **not** proof of failure. Reconcile by txid before
-  resubmitting. With an idempotency key, a failed broadcast is cached as the
-  same error, so retrying that key cannot submit a second transaction.
+  resubmitting.
 - These SDKs have not had a third-party security audit. Start with small
   amounts and test against testnet or a mock MazaPay server.
 

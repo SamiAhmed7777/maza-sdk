@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from .errors import MazaValidationError, MazaWebhookVerificationError
 from .http import HttpClient
 from .money import format_sats_to_maza, normalize_usd, parse_maza_to_sats
+from .paths import encode_path_segment
 
 
 def _usd_text(value) -> str:
@@ -32,6 +33,10 @@ def _timestamp_text(value):
     if isinstance(value, (int, float)):
         return datetime.fromtimestamp(value, tz=timezone.utc).isoformat()
     return str(value)
+
+
+def _fingerprint(payload) -> str:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"))
 
 
 @dataclass
@@ -128,7 +133,7 @@ class MazaWebhookEvent:
 class PaymentsApi:
     def __init__(self, http: HttpClient):
         self.http = http
-        self._idempotency_cache: dict[str, Payment] = {}
+        self._idempotency_cache: dict[str, tuple[str, Payment | Exception]] = {}
 
     def create(
         self,
@@ -137,23 +142,36 @@ class PaymentsApi:
         vendor_id: str | None = None,
         idempotency_key: str | None = None,
     ) -> Payment:
-        if idempotency_key and idempotency_key in self._idempotency_cache:
-            return self._idempotency_cache[idempotency_key]
         body = {"usd_amount": normalize_usd(usd_amount)}
         if reference is not None:
             body["ref"] = reference
         if vendor_id is not None:
             body["vendor_id"] = vendor_id
-        raw = self.http.request("POST", "/orders", body=body)
-        payment = Payment.from_raw(raw)
+        fingerprint = _fingerprint(body)
+        if idempotency_key and idempotency_key in self._idempotency_cache:
+            stored_fingerprint, outcome = self._idempotency_cache[idempotency_key]
+            if stored_fingerprint != fingerprint:
+                raise MazaValidationError(
+                    "idempotency key was already used for a different payment"
+                )
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+        try:
+            raw = self.http.request("POST", "/orders", body=body)
+            payment = Payment.from_raw(raw)
+        except Exception as exc:
+            if idempotency_key:
+                self._idempotency_cache[idempotency_key] = (fingerprint, exc)
+            raise
         if idempotency_key:
-            self._idempotency_cache[idempotency_key] = payment
+            self._idempotency_cache[idempotency_key] = (fingerprint, payment)
         return payment
 
     def get(self, payment_id: str) -> Payment:
         if not payment_id:
             raise MazaValidationError("payment id is required")
-        return Payment.from_raw(self.http.request("GET", f"/orders/{payment_id}"))
+        return Payment.from_raw(self.http.request("GET", f"/orders/{encode_path_segment(payment_id)}"))
 
     def list(self, kind: str = "in", status: str | None = None, limit: int = 50) -> list[Payment]:
         from urllib.parse import urlencode
@@ -167,6 +185,7 @@ class PaymentsApi:
 class PaymentLinksApi:
     def __init__(self, http: HttpClient):
         self.http = http
+        self._idempotency_fingerprints: dict[str, str] = {}
 
     def create(
         self,
@@ -179,13 +198,29 @@ class PaymentLinksApi:
             body["memo"] = memo
         if idempotency_key is not None:
             body["idempotency_key"] = idempotency_key
+        fingerprint = _fingerprint(body)
+        if idempotency_key is not None:
+            previous = self._idempotency_fingerprints.get(idempotency_key)
+            if previous is not None and previous != fingerprint:
+                raise MazaValidationError(
+                    "idempotency key was already used for a different payment link"
+                )
+            self._idempotency_fingerprints[idempotency_key] = fingerprint
         status, raw = self.http.request_with_status(
             "POST",
             "/links",
             body=body,
             auth=True,
         )
-        return CreatedPaymentLink(PaymentLink.from_raw(raw), created=status == 201)
+        link = PaymentLink.from_raw(raw)
+        if idempotency_key is not None and (
+            link.usd_amount != body["usd_amount"]
+            or link.memo != body.get("memo", "")
+        ):
+            raise MazaValidationError(
+                "idempotency key was already used for a different payment link"
+            )
+        return CreatedPaymentLink(link, created=status == 201)
 
     def list(self) -> list[PaymentLink]:
         raw = self.http.request("GET", "/links", auth=True)
@@ -196,7 +231,7 @@ class PaymentLinksApi:
             raise MazaValidationError("payment link id is required")
         return self.http.request(
             "POST",
-            f"/links/{link_id}/deactivate",
+            f"/links/{encode_path_segment(link_id)}/deactivate",
             body={},
             auth=True,
         )
@@ -211,7 +246,7 @@ class CheckoutApi:
             raise MazaValidationError("payment link id is required")
         raw = self.http.request(
             "POST",
-            f"/pay/{link_id}/checkout",
+            f"/pay/{encode_path_segment(link_id)}/checkout",
             body={},
             auth=False,
         )
@@ -275,6 +310,7 @@ class MazaPay:
         timeout: float = 15.0,
         retries: int = 2,
         transport=None,
+        follow_redirects: bool = False,
     ):
         http = HttpClient(
             base_url=base_url,
@@ -282,6 +318,7 @@ class MazaPay:
             timeout=timeout,
             retries=retries,
             transport=transport,
+            follow_redirects=follow_redirects,
         )
         self.payments = PaymentsApi(http)
         self.payment_links = PaymentLinksApi(http)

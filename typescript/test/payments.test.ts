@@ -45,7 +45,7 @@ describe("MazaPay", () => {
     const payment = await pay.payments.create({ usdAmount: "25", reference: "order-1" });
     expect(calls[0]!.url).toBe("https://pay.example/orders");
     expect(calls[0]!.method).toBe("POST");
-    expect(calls[0]!.headers.authorization).toBe("Bearer secret");
+    expect(calls[0]!.headers.authorization).toBeUndefined();
     expect(calls[0]!.body).toEqual({ usd_amount: "25.00", ref: "order-1" });
     expect(payment.id).toBe("ord_123");
     expect(payment.usdAmount).toBe("25.00");
@@ -100,6 +100,7 @@ describe("MazaPay", () => {
       memo: "invoice",
       idempotency_key: "idem-1",
     });
+    expect(calls[0]!.headers.authorization).toBe("Bearer t");
     expect(created.created).toBe(true);
     expect(created.link.payUrl).toBe(link.pay_url);
   });
@@ -143,5 +144,53 @@ describe("MazaPay", () => {
     const pay = new MazaPay({ baseUrl: "https://pay.example", fetch: fetchImpl, retries: 3 });
     await expect(pay.payments.create({ usdAmount: "25" })).rejects.toBeInstanceOf(MazaApiError);
     expect(calls).toHaveLength(1);
+  });
+
+  it("rejects idempotency-key reuse with a different payload", async () => {
+    const { calls, fetchImpl } = fakeFetch([{ status: 201, body: order }]);
+    const pay = new MazaPay({ baseUrl: "https://pay.example", fetch: fetchImpl });
+    await pay.payments.create({ usdAmount: "25", idempotencyKey: "same-key" });
+    await expect(pay.payments.create({ usdAmount: "5", idempotencyKey: "same-key" }))
+      .rejects.toThrow(/different payment/);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("rejects a server replay that belongs to a different payment link", async () => {
+    const link = {
+      link_id: "lnk_1",
+      pay_url: "https://pay.example/pay/lnk_1",
+      usd_amount: "25.00",
+      memo: "invoice",
+      status: "active",
+      order_id: null,
+      created_at: "2026-01-01T00:00:00Z",
+      expires_at: "2026-01-01T00:15:00Z",
+    };
+    const { calls, fetchImpl } = fakeFetch([{ status: 200, body: link }]);
+    const pay = new MazaPay({ baseUrl: "https://pay.example", token: "t", fetch: fetchImpl });
+    await expect(pay.paymentLinks.create({
+      usdAmount: "5",
+      memo: "invoice",
+      idempotencyKey: "server-collision",
+    })).rejects.toThrow(/different payment link/);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("encodes path segments so ids cannot rewrite the request path", async () => {
+    const { calls, fetchImpl } = fakeFetch([
+      { status: 200, body: order },
+      { status: 200, body: order },
+      { status: 200, body: order },
+      { status: 200, body: { status: "deactivated" } },
+    ]);
+    const pay = new MazaPay({ baseUrl: "https://pay.example", token: "t", fetch: fetchImpl });
+    await pay.payments.get("a/b?c#d");
+    await pay.payments.get("..");
+    await pay.checkout.create("x/y");
+    await pay.paymentLinks.deactivate("x/y");
+    expect(calls[0]!.url).toBe("https://pay.example/orders/a%2Fb%3Fc%23d");
+    expect(calls[1]!.url).toBe("https://pay.example/orders/%2E%2E");
+    expect(calls[2]!.url).toBe("https://pay.example/pay/x%2Fy/checkout");
+    expect(calls[3]!.url).toBe("https://pay.example/links/x%2Fy/deactivate");
   });
 });

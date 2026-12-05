@@ -89,6 +89,9 @@ export class Wallet {
       throw new MazaValidationError("account must be a non-negative integer");
     }
     const derivation = options.derivation ?? "bip44";
+    if (derivation !== "bip44" && derivation !== "mazacore") {
+      throw new MazaValidationError("unknown derivation scheme");
+    }
     return new Wallet(HDKey.fromMasterSeed(seed), network, account, derivation);
   }
 
@@ -151,7 +154,10 @@ export class WalletAccount {
   readonly indexer: MazaIndexer;
   readonly receivingAddressCount: number;
   readonly changeAddressCount: number;
-  private readonly sendCache = new Map<string, Promise<SignedTransaction>>();
+  private readonly sendCache = new Map<
+    string,
+    { fingerprint: string; promise: Promise<SignedTransaction> }
+  >();
 
   constructor(options: WalletAccountOptions) {
     this.wallet = options.wallet;
@@ -260,28 +266,54 @@ export class WalletAccount {
     throw new MazaValidationError("fee calculation did not converge");
   }
 
-  async send(options: SendOptions): Promise<SignedTransaction> {
-    if (options.idempotencyKey && this.sendCache.has(options.idempotencyKey)) {
-      return this.sendCache.get(options.idempotencyKey)!;
+  private sendFingerprint(options: SendOptions): string {
+      return JSON.stringify({
+        toAddress: options.toAddress,
+        amountMaza: options.amountMaza,
+        feeRatePerK: (options.feeRatePerK ?? 10_000n).toString(),
+        changeKeyIndex: options.changeKeyIndex ?? 0,
+        utxos: options.utxos?.map((utxo) => ({
+          txid: utxo.txid,
+          vout: utxo.vout,
+          valueSats: utxo.valueSats.toString(),
+          address: utxo.address,
+          keyIndex: utxo.keyIndex,
+          keyChain: utxo.keyChain,
+        })) ?? null,
+      });
     }
-    const signed = await this.createTransaction(options);
-    const request = (async () => {
-      try {
-        const result = await this.indexer.broadcast(signed.rawHex);
-        if (result.txid !== signed.txid) {
-          throw new MazaBroadcastError(signed.txid, signed.rawHex, {
-            cause: new Error(`indexer returned ${result.txid}`),
-          });
+
+    async send(options: SendOptions): Promise<SignedTransaction> {
+      const fingerprint = this.sendFingerprint(options);
+      if (options.idempotencyKey) {
+        const cached = this.sendCache.get(options.idempotencyKey);
+        if (cached) {
+          if (cached.fingerprint !== fingerprint) {
+            throw new MazaValidationError(
+              "idempotency key was already used for a different payment",
+            );
+          }
+          return cached.promise;
         }
-        return signed;
-      } catch (error) {
-        if (error instanceof MazaBroadcastError) throw error;
-        throw new MazaBroadcastError(signed.txid, signed.rawHex, { cause: error });
       }
-    })();
-    if (options.idempotencyKey) {
-      this.sendCache.set(options.idempotencyKey, request);
+      const signed = await this.createTransaction(options);
+      const request = (async () => {
+        try {
+          const result = await this.indexer.broadcast(signed.rawHex);
+          if (result.txid !== signed.txid) {
+            throw new MazaBroadcastError(signed.txid, signed.rawHex, {
+              cause: new Error(`indexer returned ${result.txid}`),
+            });
+          }
+          return signed;
+        } catch (error) {
+          if (error instanceof MazaBroadcastError) throw error;
+          throw new MazaBroadcastError(signed.txid, signed.rawHex, { cause: error });
+        }
+      })();
+      if (options.idempotencyKey) {
+        this.sendCache.set(options.idempotencyKey, { fingerprint, promise: request });
+      }
+      return request;
     }
-    return request;
   }
-}

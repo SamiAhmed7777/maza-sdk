@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from maza_sdk.errors import MazaApiError, MazaAuthError
+from maza_sdk.errors import MazaApiError, MazaAuthError, MazaValidationError
 from maza_sdk.http import HttpResponse
 from maza_sdk.payments import MazaPay
 
@@ -41,7 +41,7 @@ class PaymentTests(unittest.TestCase):
         call = transport.calls[0]
         self.assertEqual(call["url"], "https://pay.example/orders")
         self.assertEqual(call["method"], "POST")
-        self.assertEqual(call["headers"]["authorization"], "Bearer secret")
+        self.assertNotIn("authorization", {k.lower() for k in call["headers"]})
         self.assertEqual(call["body"], {"usd_amount": "25.00", "ref": "order-1"})
         self.assertEqual(payment.id, "ord_123")
         self.assertEqual(payment.usd_amount, "25.00")
@@ -78,6 +78,10 @@ class PaymentTests(unittest.TestCase):
             "memo": "invoice",
             "idempotency_key": "idem-1",
         })
+        self.assertEqual(
+            transport.calls[0]["headers"].get("authorization"),
+            "Bearer t",
+        )
         self.assertTrue(created.created)
         self.assertEqual(created.link.pay_url, link["pay_url"])
 
@@ -122,6 +126,64 @@ class PaymentTests(unittest.TestCase):
         with self.assertRaises(MazaApiError):
             pay.payments.create(usd_amount="25")
         self.assertEqual(len(transport.calls), 1)
+
+    def test_idempotency_key_payload_mismatch(self):
+        transport = FakeTransport([(201, ORDER)])
+        pay = MazaPay(base_url="https://pay.example", transport=transport)
+        pay.payments.create(usd_amount="25", idempotency_key="same-key")
+        with self.assertRaisesRegex(MazaValidationError, "different payment"):
+            pay.payments.create(usd_amount="5", idempotency_key="same-key")
+        self.assertEqual(len(transport.calls), 1)
+
+    def test_payment_link_server_replay_mismatch(self):
+        link = {
+            "link_id": "lnk_1",
+            "pay_url": "https://pay.example/pay/lnk_1",
+            "usd_amount": "25.00",
+            "memo": "invoice",
+            "status": "active",
+            "order_id": None,
+            "created_at": "2026-01-01T00:00:00Z",
+            "expires_at": "2026-01-01T00:15:00Z",
+        }
+        transport = FakeTransport([(200, link)])
+        pay = MazaPay(base_url="https://pay.example", token="t", transport=transport)
+        with self.assertRaisesRegex(MazaValidationError, "different payment link"):
+            pay.payment_links.create(
+                usd_amount="5",
+                memo="invoice",
+                idempotency_key="server-collision",
+            )
+        self.assertEqual(len(transport.calls), 1)
+
+    def test_path_segments_are_encoded(self):
+        transport = FakeTransport([
+            (200, ORDER),
+            (200, ORDER),
+            (200, ORDER),
+            (200, {"status": "deactivated"}),
+        ])
+        pay = MazaPay(base_url="https://pay.example", token="t", transport=transport)
+        pay.payments.get("a/b?c#d")
+        pay.payments.get("..")
+        pay.checkout.create("x/y")
+        pay.payment_links.deactivate("x/y")
+        self.assertEqual(
+            transport.calls[0]["url"],
+            "https://pay.example/orders/a%2Fb%3Fc%23d",
+        )
+        self.assertEqual(
+            transport.calls[1]["url"],
+            "https://pay.example/orders/%2E%2E",
+        )
+        self.assertEqual(
+            transport.calls[2]["url"],
+            "https://pay.example/pay/x%2Fy/checkout",
+        )
+        self.assertEqual(
+            transport.calls[3]["url"],
+            "https://pay.example/links/x%2Fy/deactivate",
+        )
 
 
 if __name__ == "__main__":

@@ -40,6 +40,13 @@ class WalletTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Wallet.from_mnemonic("abandon abandon abandon")
 
+    def test_unknown_derivation_rejected(self):
+        with self.assertRaisesRegex(ValueError, "unknown derivation"):
+            Wallet.from_seed(
+                bytes.fromhex(VECTORS["seedHex"]),
+                derivation="mazacore ",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

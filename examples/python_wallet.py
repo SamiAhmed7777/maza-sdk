@@ -7,9 +7,10 @@ import os
 from maza_sdk import MazaIndexer, Wallet, WalletAccount
 
 wallet, mnemonic = Wallet.create()
-print("Back up this mnemonic offline before funding the wallet:")
-print(mnemonic)
 print("first address", wallet.get_address(0, 0))
+if os.environ.get("MAZA_SHOW_MNEMONIC") == "1":
+    print("Back up this mnemonic offline before funding the wallet:")
+    print(mnemonic)
 
 indexer = MazaIndexer(
     base_url=os.environ.get("MAZA_INDEXER_URL", "http://127.0.0.1:18711"),

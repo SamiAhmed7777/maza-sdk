@@ -76,4 +76,22 @@ describe("MazaIndexer", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]!.method).toBe("POST");
   });
+
+  it("encodes path segments for address, tx, block, and proof routes", async () => {
+    const { calls, fetchImpl } = fakeFetch([
+      { status: 200, body: { address: "a", balance_sats: 0, tx_count: 0, truncated: false, txs: [] } },
+      { status: 200, body: { txid: "t", height: 1, confirmations: 1, blockhash: null, size: 1, hex: "00", vin: [], vout: [] } },
+      { status: 200, body: { height: 1, hash: "h", merkleroot: "m", ntx: 0, time: 1, difficulty: 1, txids_truncated: false, txids: [] } },
+      { status: 200, body: { height: 1, blockhash: "h", txid: "t", merkleroot: "m", merkle: [], pos: 0 } },
+    ]);
+    const indexer = new MazaIndexer({ baseUrl: "https://idx.example", fetch: fetchImpl });
+    await indexer.getAddress("a/b?c#d");
+    await indexer.getTransaction("..");
+    await indexer.getBlock("x/y");
+    await indexer.getProof(1, "x/y");
+    expect(calls[0]!.url).toBe("https://idx.example/api/v0/address/a%2Fb%3Fc%23d");
+    expect(calls[1]!.url).toBe("https://idx.example/api/v0/tx/%2E%2E");
+    expect(calls[2]!.url).toBe("https://idx.example/api/v0/block/x%2Fy");
+    expect(calls[3]!.url).toBe("https://idx.example/api/v0/proof/1/x%2Fy");
+  });
 });

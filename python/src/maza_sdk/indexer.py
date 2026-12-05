@@ -3,6 +3,7 @@ from typing import Any
 
 from .errors import MazaValidationError
 from .http import HttpClient
+from .paths import encode_path_segment
 
 
 @dataclass
@@ -47,12 +48,14 @@ class MazaIndexer:
         timeout: float = 15.0,
         retries: int = 2,
         transport=None,
+        follow_redirects: bool = False,
     ):
         self.http = HttpClient(
             base_url=base_url,
             timeout=timeout,
             retries=retries,
             transport=transport,
+            follow_redirects=follow_redirects,
         )
         self.base_url = self.http.base_url
 
@@ -70,7 +73,7 @@ class MazaIndexer:
         )
 
     def get_address(self, address: str) -> AddressSummary:
-        raw = self.http.request("GET", f"/api/v0/address/{address}")
+        raw = self.http.request("GET", f"/api/v0/address/{encode_path_segment(address)}")
         return AddressSummary(
             address=str(raw["address"]),
             balance_sats=int(raw["balance_sats"]),
@@ -89,7 +92,7 @@ class MazaIndexer:
         )
 
     def get_utxos(self, address: str) -> list[Utxo]:
-        raw = self.http.request("GET", f"/api/v1/utxos/{address}")
+        raw = self.http.request("GET", f"/api/v1/utxos/{encode_path_segment(address)}")
         return [
             Utxo(
                 txid=str(item["txid"]),
@@ -110,13 +113,13 @@ class MazaIndexer:
         )
 
     def get_transaction(self, txid: str) -> dict[str, Any]:
-        return self.http.request("GET", f"/api/v0/tx/{txid}")
+        return self.http.request("GET", f"/api/v0/tx/{encode_path_segment(txid)}")
 
     def get_block(self, height_or_hash) -> dict[str, Any]:
-        return self.http.request("GET", f"/api/v0/block/{height_or_hash}")
+        return self.http.request("GET", f"/api/v0/block/{encode_path_segment(height_or_hash)}")
 
     def get_proof(self, height: int, txid: str) -> dict[str, Any]:
-        return self.http.request("GET", f"/api/v0/proof/{height}/{txid}")
+        return self.http.request("GET", f"/api/v0/proof/{encode_path_segment(height)}/{encode_path_segment(txid)}")
 
     def search(self, query: str) -> dict[str, Any]:
         from urllib.parse import quote
@@ -137,5 +140,6 @@ class MazaIndexer:
         )
 
     def qr_url(self, address: str, amount_maza: str | None = None) -> str:
-        base = f"{self.base_url}/api/v1/qr/{address}"
-        return base if amount_maza is None else f"{base}?amount={amount_maza}"
+        from urllib.parse import urlencode
+        base = f"{self.base_url}/api/v1/qr/{encode_path_segment(address)}"
+        return base if amount_maza is None else f"{base}?{urlencode({'amount': amount_maza})}"

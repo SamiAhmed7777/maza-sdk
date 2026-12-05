@@ -1,7 +1,8 @@
 import { HttpClient, type HttpClientOptions } from "./http.js";
 import { MazaValidationError } from "./errors.js";
+import { encodePathSegment } from "./paths.js";
 
-export interface IndexerOptions extends HttpClientOptions {}
+export interface IndexerOptions extends Omit<HttpClientOptions, "token"> {}
 
 export interface Health {
   ok: boolean;
@@ -153,7 +154,7 @@ export class MazaIndexer {
         value_sats: number;
         direction: "in" | "out";
       }>;
-    }>(`/api/v0/address/${encodeURIComponent(address)}`);
+    }>(`/api/v0/address/${encodePathSegment(address)}`);
     return {
       address: String(raw.address),
       balanceSats: BigInt(raw.balance_sats),
@@ -169,7 +170,7 @@ export class MazaIndexer {
       balance_sats: number;
       truncated: boolean;
       utxos: Array<{ txid: string; vout: number; value_sats: number }>;
-    }>(`/api/v1/utxos/${encodeURIComponent(address)}`);
+    }>(`/api/v1/utxos/${encodePathSegment(address)}`);
     return (raw.utxos ?? []).map(mapUtxo);
   }
 
@@ -205,7 +206,7 @@ export class MazaIndexer {
   }
 
   async getTransaction(txid: string): Promise<TransactionInfo> {
-    return this.http.request<TransactionInfo>(`/api/v0/tx/${encodeURIComponent(txid)}`);
+    return this.http.request<TransactionInfo>(`/api/v0/tx/${encodePathSegment(txid)}`);
   }
 
   async getBlock(heightOrHash: number | string): Promise<BlockInfo> {
@@ -218,7 +219,7 @@ export class MazaIndexer {
       difficulty: number;
       txids_truncated: boolean;
       txids: string[];
-    }>(`/api/v0/block/${encodeURIComponent(String(heightOrHash))}`);
+    }>(`/api/v0/block/${encodePathSegment(String(heightOrHash))}`);
     return {
       height: Number(raw.height),
       hash: String(raw.hash),
@@ -233,7 +234,7 @@ export class MazaIndexer {
 
   async getProof(height: number, txid: string): Promise<MerkleProof> {
     return this.http.request<MerkleProof>(
-      `/api/v0/proof/${encodeURIComponent(String(height))}/${encodeURIComponent(txid)}`,
+      `/api/v0/proof/${encodePathSegment(String(height))}/${encodePathSegment(txid)}`,
     );
   }
 
@@ -266,7 +267,7 @@ export class MazaIndexer {
   }
 
   qrUrl(address: string, amountMaza?: string): string {
-    const base = `${this.http.baseUrl}/api/v1/qr/${encodeURIComponent(address)}`;
+    const base = `${this.http.baseUrl}/api/v1/qr/${encodePathSegment(address)}`;
     return amountMaza === undefined ? base : `${base}?amount=${encodeURIComponent(amountMaza)}`;
   }
 }

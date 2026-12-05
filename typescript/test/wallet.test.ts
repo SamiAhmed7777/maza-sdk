@@ -44,4 +44,10 @@ describe("Wallet keys and addresses", () => {
   it("rejects an invalid mnemonic", () => {
     expect(() => Wallet.fromMnemonic("abandon abandon abandon")).toThrow();
   });
+
+  it("rejects an unknown derivation scheme instead of silently using BIP44", () => {
+    const seed = Uint8Array.from(Buffer.from(vectors.seedHex, "hex"));
+    expect(() => Wallet.fromSeed(seed, { derivation: "mazacore " as "bip44" }))
+      .toThrow(/unknown derivation/);
+  });
 });
