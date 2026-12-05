@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "maza-sdk"
+version = "0.1.0"
+description = "MAZA Payments and Wallet SDK for Python"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "MAZA contributors" }]
+dependencies = [
+  "bip-utils>=2.14,<3",
+  "cryptography>=42,<52",
+]
+
+[project.optional-dependencies]
+dev = ["build>=1.2"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+maza_sdk = ["py.typed"]

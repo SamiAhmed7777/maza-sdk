@@ -1,0 +1,40 @@
+{
+  "mnemonic": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+  "seedHex": "5eb00bbddcf069084889a8ab9155568165f5c453ccb85e70811aaed6f6da5fc19a5ac40b389cd370d086206dec8aa6c43daea6690f20ad3d8d48b2d2ce9e38e4",
+  "mainnet": {
+    "path": "m/44'/13'/0'/0",
+    "addresses": [
+      "MLhJ8cs5sG8YY6YcMs5rmqCV6hZjqF7LEE",
+      "M8jVzPpyy3HMLfhahY2fnqquLfqENRXaW8",
+      "MGnAbzXuVf3ywFBeVH3a2AprzdP61igYPU"
+    ],
+    "wif0": "aGpgV4Riom5x1wdH7TXrsc4zJhLgYajVJMUsrYBJoUbChz5xcwi6"
+  },
+  "testnet": {
+    "addresses": [
+      "cdYDYkC2r7jqcZquHojyCbYP1sMapXBSLU",
+      "cRaRQX9vwtteR8zsdUgnDcBoFqd5PJ6WSS",
+      "cZd627rrUWfH1iUwRDhgSwAkuoAw6mi7wN"
+    ],
+    "wif0": "cVX94UqDS4q1dhpoQbTFpDVJ3DMU4roPjypqFMNjAetsvx6DMiQk"
+  },
+  "transaction": {
+    "prevTxid": "c5f13de79a5a29c0a6ab0e0c3f28b7a251a30d6d8e12f4a7b9e02c6d45a1f708",
+    "prevVout": 0,
+    "prevValueSats": "100000",
+    "prevScriptPubKey": "76a9148c5b3cf2988930e2e11f626172a7b6669da8739d88ac",
+    "outputs": [
+      {
+        "valueSats": "40000",
+        "scriptPubKey": "76a9148c5b3cf2988930e2e11f626172a7b6669da8739d88ac"
+      },
+      {
+        "valueSats": "50000",
+        "scriptPubKey": "76a9148c5b3cf2988930e2e11f626172a7b6669da8739d88ac"
+      }
+    ],
+    "sighashAll": "6531c69751a5725cee1c863c971af690b571da64e34cc1bdcfb64e48a710077a",
+    "rawHex": "010000000108f7a1456d2ce0b9a7f4128e6d0da351a2b7283f0c0eaba6c0295a9ae73df1c5000000006b483045022100a7bbf2215187731b196ad43cc8e11cc5f5f293c17ace8b8447c3b3da251ebe3a02200380c23e8d7685735b7689c5fd81a12b7797a5f052c987c853b1f054f87efed8012103abe39a12996d6b0feb2293fb8b50aaaf4f04a06b59280c6f236b614d9e955369ffffffff02409c0000000000001976a9148c5b3cf2988930e2e11f626172a7b6669da8739d88ac50c30000000000001976a9148c5b3cf2988930e2e11f626172a7b6669da8739d88ac00000000",
+    "txid": "46096a4bd2a5cafe95559d78ded59e5b6e3e784702fd638fb3ae6f337d0c31b5"
+  }
+}
