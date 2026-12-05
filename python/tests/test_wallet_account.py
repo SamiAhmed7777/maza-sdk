@@ -334,6 +334,34 @@ class WalletAccountTests(unittest.TestCase):
                 fee_rate_per_k=1.5,
             )
 
+    def test_truncated_utxo_snapshot_refused(self):
+        wallet = Wallet.from_mnemonic(MNEMONIC)
+        address = wallet.get_address(0, 0)
+
+        class Indexer:
+            def get_wallet(self, addresses):
+                return {
+                    "height": 1,
+                    "addresses": {
+                        address: {
+                            "balance_sats": 0,
+                            "utxos": [],
+                            "txs": [],
+                            "truncated": True,
+                        }
+                    },
+                }
+
+        account = WalletAccount(
+            wallet=wallet,
+            indexer=Indexer(),
+            receiving_address_count=1,
+            change_address_count=0,
+            verify_utxos=False,
+        )
+        with self.assertRaisesRegex(ValueError, "truncated"):
+            account.get_utxos()
+
 
 if __name__ == "__main__":
     unittest.main()

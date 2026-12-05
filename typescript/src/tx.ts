@@ -447,7 +447,7 @@ export function estimateFeeSats(
   if (ratePerK < MIN_FEE_RATE_PER_K) {
     throw new MazaValidationError("fee rate is below the network minimum");
   }
-  return (sizeBytes * ratePerK) / 1000n;
+  return (sizeBytes * ratePerK + 999n) / 1000n;
 }
 
 export function estimateTransactionSize(inputCount: number, outputCount: number): bigint {

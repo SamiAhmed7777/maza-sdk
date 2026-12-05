@@ -170,6 +170,7 @@ export class WalletAccount {
   private sendQueue: Promise<unknown> = Promise.resolve();
   private createQueue: Promise<unknown> = Promise.resolve();
   private readonly pendingOutpoints = new Set<string>();
+  private readonly verifiedOutpoints = new Set<string>();
 
   constructor(options: WalletAccountOptions) {
     this.wallet = options.wallet;
@@ -191,8 +192,14 @@ export class WalletAccount {
     return `${txid.toLowerCase()}:${vout}`;
   }
 
-  clearPendingSpends(): void {
-    this.pendingOutpoints.clear();
+  clearPendingSpends(): Promise<void> {
+    const request = (async () => {
+      await this.createQueue;
+      await this.sendQueue;
+      this.pendingOutpoints.clear();
+      this.verifiedOutpoints.clear();
+    })();
+    return request;
   }
 
   private addressMap(): Map<string, { keyIndex: number; keyChain: number }> {
@@ -215,7 +222,13 @@ export class WalletAccount {
       const snapshot = await this.indexer.getWallet(batch);
       for (const address of batch) {
         const key = keyByAddress.get(address)!;
-        for (const utxo of snapshot.addresses[address]?.utxos ?? []) {
+        const snapshotForAddress = snapshot.addresses[address];
+        if (snapshotForAddress?.truncated) {
+          throw new MazaValidationError(
+            "indexer returned a truncated UTXO set; narrow the address window",
+          );
+        }
+        for (const utxo of snapshotForAddress?.utxos ?? []) {
           utxos.push({ ...utxo, address, keyIndex: key.keyIndex, keyChain: key.keyChain });
         }
       }
@@ -325,6 +338,8 @@ export class WalletAccount {
   }
 
   private async verifyUtxo(utxo: WalletUtxo): Promise<void> {
+    const key = this.outpointKey(utxo.txid, utxo.vout);
+    if (this.verifiedOutpoints.has(key)) return;
     let transaction;
     try {
       transaction = await this.indexer.getTransaction(utxo.txid);
@@ -347,6 +362,7 @@ export class WalletAccount {
     ) {
       throw new MazaValidationError("UTXO value or script does not match its raw transaction");
     }
+    this.verifiedOutpoints.add(key);
   }
 
   private sendFingerprint(options: SendOptions): string {

@@ -1,3 +1,4 @@
+import hashlib
 import hmac
 import json
 from dataclasses import dataclass
@@ -266,11 +267,8 @@ class WebhooksApi:
 
     def verify(self, payload, headers, token: str) -> MazaWebhookEvent:
         authorization = self._header(headers, "authorization")
-        try:
-            provided = str(authorization).encode("ascii")
-            expected = f"Bearer {token}".encode("ascii")
-        except UnicodeEncodeError as exc:
-            raise MazaWebhookVerificationError("webhook bearer token mismatch") from exc
+        provided = hashlib.sha256(str(authorization).encode("utf-8")).digest()
+        expected = hashlib.sha256(f"Bearer {token}".encode("utf-8")).digest()
         if not authorization or not hmac.compare_digest(provided, expected):
             raise MazaWebhookVerificationError("webhook bearer token mismatch")
         if isinstance(payload, str):

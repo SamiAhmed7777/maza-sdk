@@ -162,13 +162,16 @@ class WalletAccount:
         self._send_cache: dict[str, tuple[str, SignedTransaction | Exception]] = {}
         self._send_lock = threading.RLock()
         self._pending_outpoints: set[tuple[str, int]] = set()
+        self._verified_outpoints: set[tuple[str, int]] = set()
 
     @staticmethod
     def _outpoint_key(txid: str, vout: int) -> tuple[str, int]:
         return (txid.lower(), vout)
 
     def clear_pending_spends(self) -> None:
-        self._pending_outpoints.clear()
+        with self._send_lock:
+            self._pending_outpoints.clear()
+            self._verified_outpoints.clear()
 
     def _address_map(self) -> dict[str, tuple[int, int]]:
         addresses = {}
@@ -188,6 +191,11 @@ class WalletAccount:
             for address in batch:
                 key_index, key_chain = key_by_address[address]
                 address_snapshot = snapshot.get("addresses", {}).get(address, {})
+                if address_snapshot.get("truncated"):
+                    raise MazaValidationError(
+                        "indexer returned a truncated UTXO set; "
+                        "narrow the address window"
+                    )
                 for item in address_snapshot.get("utxos", []):
                     utxos.append(WalletUtxo(
                         txid=str(item["txid"]),
@@ -354,6 +362,9 @@ class WalletAccount:
         raise MazaValidationError("fee calculation did not converge")
 
     def _verify_utxo(self, utxo: WalletUtxo) -> None:
+        key = self._outpoint_key(utxo.txid, utxo.vout)
+        if key in self._verified_outpoints:
+            return
         try:
             raw = self.indexer.get_transaction(utxo.txid)
             parsed = parse_transaction(raw["hex"])
@@ -363,7 +374,7 @@ class WalletAccount:
             ) from exc
         if parsed.txid.lower() != utxo.txid.lower():
             raise MazaValidationError("UTXO txid does not match its raw transaction")
-        if utxo.vout >= len(parsed.outputs):
+        if utxo.vout < 0 or utxo.vout >= len(parsed.outputs):
             raise MazaValidationError("UTXO vout is out of range")
         output = parsed.outputs[utxo.vout]
         expected_script = p2pkh_script_from_address(
@@ -377,6 +388,7 @@ class WalletAccount:
             raise MazaValidationError(
                 "UTXO value or script does not match its raw transaction"
             )
+        self._verified_outpoints.add(key)
 
     def _send_fingerprint(
         self,

@@ -214,13 +214,18 @@ before doing anything else.
   length.
 - UTXO selection is largest-first. Spend only from addresses the wallet owns;
   the SDK verifies the address/key-path match and, by default, the UTXO's
-  value and script against its raw transaction before signing. Set
-  `verifyUtxos: false` / `verify_utxos=False` only when the indexer is already
-  trusted for that data.
+  value and script against its raw transaction before signing. Verification
+  needs the indexer's `/api/v0/tx/<txid>` route and one GET per selected UTXO
+  (cached per account); an unconfirmed or unindexed funding transaction fails
+  closed. Set `verifyUtxos: false` / `verify_utxos=False` only when the
+  indexer is already trusted for that data.
 - Creating a transaction reserves its input outpoints as pending spends, and
   sends are serialized per account, so a second transaction cannot reuse the
-  same UTXO. Use `clearPendingSpends()` / `clear_pending_spends()` only after
-  confirming a pending transaction was abandoned.
+  same UTXO. Reservations are in-memory and per `WalletAccount` instance; a
+  restart or a second instance over the same seed does not share them. Use
+  `await clearPendingSpends()` (TypeScript) / `clear_pending_spends()` (Python)
+  only after confirming a pending transaction was abandoned; it waits for
+  in-flight operations.
 - `send` never retries a broadcast. Repeating the same idempotency key returns
   the same signed transaction in this process.
 - UTXO discovery scans the configured address window (20 receive + 20 change

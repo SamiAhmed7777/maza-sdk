@@ -466,7 +466,7 @@ def estimate_fee_sats(size_bytes: int, rate_per_k: int = FALLBACK_FEE_RATE_PER_K
         raise MazaValidationError("transaction size outside standard range")
     if rate_per_k < MIN_FEE_RATE_PER_K:
         raise MazaValidationError("fee rate is below the network minimum")
-    return (size_bytes * rate_per_k) // 1000
+    return (size_bytes * rate_per_k + 999) // 1000
 
 
 def estimate_transaction_size(input_count: int, output_count: int) -> int:

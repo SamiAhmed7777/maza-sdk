@@ -356,4 +356,25 @@ describe("WalletAccount", () => {
       feeRatePerK: 1.5 as unknown as bigint,
     })).rejects.toThrow(/minimum/);
   });
+
+  it("rejects truncated UTXO snapshots", async () => {
+    const wallet = Wallet.fromMnemonic(mnemonic);
+    const address = wallet.getAddress(0, 0);
+    const indexer = {
+      getWallet: async () => ({
+        height: 1,
+        addresses: {
+          [address]: { balanceSats: 0n, utxos: [], txs: [], truncated: true },
+        },
+      }),
+    } as unknown as MazaIndexer;
+    const account = new WalletAccount({
+      wallet,
+      indexer,
+      receivingAddressCount: 1,
+      changeAddressCount: 0,
+      verifyUtxos: false,
+    });
+    await expect(account.getUtxos()).rejects.toThrow(/truncated/);
+  });
 });
