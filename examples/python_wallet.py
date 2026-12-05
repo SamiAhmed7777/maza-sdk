@@ -21,6 +21,9 @@ print("balance (sats)", account.get_balance_sats())
 to = os.environ.get("MAZA_SEND_TO")
 amount_maza = os.environ.get("MAZA_SEND_AMOUNT")
 if to and amount_maza:
-    signed = account.create_transaction(to_address=to, amount_maza=amount_maza)
-    print("signed", {"txid": signed.txid, "fee_sats": signed.fee_sats})
-    print("broadcast", indexer.broadcast(signed.raw_hex)["txid"])
+    signed = account.send(
+        to_address=to,
+        amount_maza=amount_maza,
+        idempotency_key="example-payment-1",
+    )
+    print("sent", {"txid": signed.txid, "fee_sats": signed.fee_sats})

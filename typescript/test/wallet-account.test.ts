@@ -5,6 +5,7 @@ import {
   Wallet,
   WalletAccount,
   hexToBytes,
+  p2pkhScriptFromAddress,
   txidOf,
   type MazaIndexer,
   type WalletUtxo,
@@ -32,6 +33,7 @@ function makeAccount(utxos: WalletUtxo[], onBroadcast?: (rawHex: string) => void
   const account = new WalletAccount({
     wallet,
     indexer,
+    verifyUtxos: false,
     receivingAddressCount: 1,
     changeAddressCount: 1,
   });
@@ -69,6 +71,7 @@ describe("WalletAccount", () => {
     const account = new WalletAccount({
       wallet,
       indexer,
+      verifyUtxos: false,
       receivingAddressCount: 1,
       changeAddressCount: 0,
     });
@@ -85,7 +88,9 @@ describe("WalletAccount", () => {
       amountMaza: "0.0004",
       utxos: [utxoFor(wallet, 100000n)],
     });
-    expect(signed.feeSats).toBe(BigInt(signed.rawHex.length / 2) * 10n);
+    const requiredFee = BigInt(signed.rawHex.length / 2) * 10n;
+    expect(signed.feeSats).toBeGreaterThanOrEqual(requiredFee);
+    expect(signed.feeSats - requiredFee).toBeLessThan(100n);
     expect(signed.outputs).toHaveLength(2);
     expect(signed.outputs[1]!.valueSats).toBe(100000n - 40000n - signed.feeSats);
   });
@@ -152,6 +157,7 @@ describe("WalletAccount", () => {
     const account = new WalletAccount({
       wallet,
       indexer,
+      verifyUtxos: false,
       receivingAddressCount: 1,
       changeAddressCount: 1,
     });
@@ -181,6 +187,7 @@ describe("WalletAccount", () => {
     const account = new WalletAccount({
       wallet,
       indexer,
+      verifyUtxos: false,
       receivingAddressCount: 1,
       changeAddressCount: 1,
     });
@@ -210,6 +217,7 @@ describe("WalletAccount", () => {
     const account = new WalletAccount({
       wallet,
       indexer,
+      verifyUtxos: false,
       receivingAddressCount: 1,
       changeAddressCount: 1,
     });
@@ -238,5 +246,114 @@ describe("WalletAccount", () => {
       amountMaza: "0.0004",
       utxos: [badUtxo],
     })).rejects.toThrow(/does not match/);
+  });
+
+  it("converges for amounts whose DER signature length changes", async () => {
+    for (const amountMaza of ["0.0005", "0.0006"]) {
+      const { wallet, account } = makeAccount([]);
+      const signed = await account.createTransaction({
+        toAddress: wallet.getAddress(1, 0),
+        amountMaza,
+        utxos: [utxoFor(wallet, 100000n)],
+      });
+      expect(signed.feeSats).toBeGreaterThan(0n);
+    }
+  });
+
+  it("does not reuse a pending UTXO for a different send", async () => {
+    let broadcasts = 0;
+    const { wallet, account } = makeAccount([], () => { broadcasts++; });
+    const options = {
+      toAddress: wallet.getAddress(1, 0),
+      amountMaza: "0.0004",
+      utxos: [utxoFor(wallet, 100000n)],
+    };
+    await account.send({ ...options, idempotencyKey: "first" });
+    await expect(account.send({ ...options, idempotencyKey: "second" }))
+      .rejects.toThrow(/no spendable/);
+    expect(broadcasts).toBe(1);
+  });
+
+  it("verifies UTXO value and script against the raw transaction", async () => {
+    const wallet = Wallet.fromMnemonic(mnemonic);
+    const funding = wallet.signTransaction(
+      [{
+        txid: "ab".repeat(32),
+        vout: 0,
+        scriptPubKey: p2pkhScriptFromAddress(wallet.getAddress(1, 0)),
+        valueSats: 100000n,
+        keyIndex: 1,
+        keyChain: 0,
+      }],
+      [{
+        valueSats: 90000n,
+        scriptPubKey: p2pkhScriptFromAddress(wallet.getAddress(0, 0)),
+      }],
+    );
+    const indexer = {
+      getWallet: async () => ({ height: 1, addresses: {} }),
+      getTransaction: async () => ({ txid: funding.txid, hex: funding.rawHex }),
+      broadcast: async (rawHex: string) => ({ txid: txidOf(hexToBytes(rawHex)) }),
+    } as unknown as MazaIndexer;
+    const utxo: WalletUtxo = {
+      txid: funding.txid,
+      vout: 0,
+      valueSats: 90000n,
+      address: wallet.getAddress(0, 0),
+      keyIndex: 0,
+      keyChain: 0,
+    };
+    const account = new WalletAccount({
+      wallet,
+      indexer,
+      receivingAddressCount: 1,
+      changeAddressCount: 1,
+      verifyUtxos: true,
+    });
+    const signed = await account.createTransaction({
+      toAddress: wallet.getAddress(1, 0),
+      amountMaza: "0.0004",
+      utxos: [utxo],
+    });
+    expect(signed.txid).toBeDefined();
+
+    const other = new WalletAccount({
+      wallet,
+      indexer,
+      receivingAddressCount: 1,
+      changeAddressCount: 1,
+      verifyUtxos: true,
+    });
+    await expect(other.createTransaction({
+      toAddress: wallet.getAddress(1, 0),
+      amountMaza: "0.0004",
+      utxos: [{ ...utxo, valueSats: 80000n }],
+    })).rejects.toThrow(/does not match/);
+  });
+
+  it("rejects a change index outside the configured window", async () => {
+    const { wallet, account } = makeAccount([]);
+    await expect(account.createTransaction({
+      toAddress: wallet.getAddress(1, 0),
+      amountMaza: "0.0004",
+      utxos: [utxoFor(wallet, 100000n)],
+      changeKeyIndex: 20,
+    })).rejects.toThrow(/change window/);
+  });
+
+  it("rejects fee rates below the network minimum", async () => {
+    const { wallet, account } = makeAccount([]);
+    await expect(account.createTransaction({
+      toAddress: wallet.getAddress(1, 0),
+      amountMaza: "0.0004",
+      utxos: [utxoFor(wallet, 100000n)],
+      feeRatePerK: 0n,
+    })).rejects.toThrow(/minimum/);
+    await expect(account.createTransaction({
+      toAddress: wallet.getAddress(1, 0),
+      amountMaza: "0.0004",
+      utxos: [utxoFor(wallet, 100000n)],
+      feeRatePerK: 1.5 as unknown as bigint,
+    })).rejects.toThrow(/minimum/);
   });
 });

@@ -18,8 +18,10 @@ console.log("balance (sats)", (await account.getBalanceSats()).toString());
 const to = process.env.MAZA_SEND_TO;
 const amountMaza = process.env.MAZA_SEND_AMOUNT;
 if (to && amountMaza) {
-  const signed = await account.createTransaction({ toAddress: to, amountMaza });
-  console.log("signed", { txid: signed.txid, feeSats: signed.feeSats.toString() });
-  const result = await indexer.broadcast(signed.rawHex);
-  console.log("broadcast", result.txid);
+  const signed = await account.send({
+    toAddress: to,
+    amountMaza,
+    idempotencyKey: "example-payment-1",
+  });
+  console.log("sent", { txid: signed.txid, feeSats: signed.feeSats.toString() });
 }

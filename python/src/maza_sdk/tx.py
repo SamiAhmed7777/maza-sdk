@@ -13,6 +13,7 @@ from .errors import MazaValidationError
 DUST_THRESHOLD_SATS = 546
 MAX_FEE_SATS = 10_000_000
 FALLBACK_FEE_RATE_PER_K = 10_000
+MIN_FEE_RATE_PER_K = 1_000
 MAX_STANDARD_TX_SIZE = 100_000
 MAX_MONEY_SATS = 240_000_000_000_000_000
 CURVE_ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
@@ -454,10 +455,17 @@ def verify_input_signature(
 
 
 def estimate_fee_sats(size_bytes: int, rate_per_k: int = FALLBACK_FEE_RATE_PER_K) -> int:
+    if (
+        not isinstance(size_bytes, int)
+        or isinstance(size_bytes, bool)
+        or not isinstance(rate_per_k, int)
+        or isinstance(rate_per_k, bool)
+    ):
+        raise MazaValidationError("fee size and rate must be integers")
     if size_bytes < 0 or size_bytes > MAX_STANDARD_TX_SIZE:
         raise MazaValidationError("transaction size outside standard range")
-    if rate_per_k < 0:
-        raise MazaValidationError("fee rate cannot be negative")
+    if rate_per_k < MIN_FEE_RATE_PER_K:
+        raise MazaValidationError("fee rate is below the network minimum")
     return (size_bytes * rate_per_k) // 1000
 
 

@@ -164,14 +164,12 @@ const account = new WalletAccount({ wallet, indexer });
 console.log(wallet.getAddress(0, 0));
 console.log(await account.getBalanceSats());
 
-const signed = await account.createTransaction({
+const signed = await account.send({
   toAddress: wallet.getAddress(1, 0), // example: your own second address
   amountMaza: "1.25",
+  idempotencyKey: "example-payment-1",
 });
 console.log(signed.txid, signed.rawHex, signed.feeSats);
-
-// Broadcast is a separate, explicit step. Do not retry it blindly.
-await indexer.broadcast(signed.rawHex);
 ```
 
 Python:
@@ -187,12 +185,12 @@ account = WalletAccount(wallet=wallet, indexer=indexer)
 print(wallet.get_address(0, 0))
 print(account.get_balance_sats())
 
-signed = account.create_transaction(
+signed = account.send(
     to_address=wallet.get_address(1, 0),  # example: your own second address
     amount_maza="1.25",
+    idempotency_key="example-payment-1",
 )
 print(signed.txid, signed.raw_hex, signed.fee_sats)
-indexer.broadcast(signed.raw_hex)
 ```
 
 `WalletAccount.send(...)` combines create + broadcast and accepts a
@@ -212,7 +210,17 @@ before doing anything else.
   deterministic nonces, low-S signatures, and a final sequence/locktime.
 - Fee policy mirrors MazaCore's cold-start fallback: 10,000 sat/kB, 1,000
   sat/kB floor, 0.1 MAZA cap. Change below 546 satoshis is folded into the fee.
-- UTXO selection is largest-first. Spend only from addresses the wallet owns.
+  The fee may overpay by a few satoshis rather than oscillate on DER signature
+  length.
+- UTXO selection is largest-first. Spend only from addresses the wallet owns;
+  the SDK verifies the address/key-path match and, by default, the UTXO's
+  value and script against its raw transaction before signing. Set
+  `verifyUtxos: false` / `verify_utxos=False` only when the indexer is already
+  trusted for that data.
+- Creating a transaction reserves its input outpoints as pending spends, and
+  sends are serialized per account, so a second transaction cannot reuse the
+  same UTXO. Use `clearPendingSpends()` / `clear_pending_spends()` only after
+  confirming a pending transaction was abandoned.
 - `send` never retries a broadcast. Repeating the same idempotency key returns
   the same signed transaction in this process.
 - UTXO discovery scans the configured address window (20 receive + 20 change
@@ -258,11 +266,13 @@ Python exports the same concepts with snake_case names:
 - MazaPay's order create/status routes are intentionally public. Anyone who
   knows an order id can read its status, amount, address, and txid, so do not
   put secrets in order references and keep ids unguessable.
-- The wallet verifies that each UTXO's address matches its derivation path
-  before signing, and serializes sends per account so concurrent calls cannot
-  double-spend the same UTXOs. Idempotency keys are bound to the request
-  payload; a failed broadcast is cached as the same error, while a
-  pre-broadcast validation failure can be retried after fixing the request.
+- The wallet verifies that each UTXO's address matches its derivation path and,
+  by default, that its value and script match the raw transaction before
+  signing. Sends are serialized per account and pending outpoints are reserved,
+  so concurrent calls cannot double-spend the same UTXOs. Idempotency keys are
+  bound to the request payload; a failed broadcast is cached as the same error,
+  while a pre-broadcast validation failure can be retried after fixing the
+  request.
 - Values cross SDK boundaries as integer satoshis or eight-decimal strings;
   binary floats are not used for money. TypeScript's JSON parser preserves
   oversized numeric fields exactly and converts them to `bigint` at the money

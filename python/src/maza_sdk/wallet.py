@@ -21,11 +21,13 @@ from .tx import (
     DUST_THRESHOLD_SATS,
     MAX_FEE_SATS,
     MAX_MONEY_SATS,
+    MIN_FEE_RATE_PER_K,
     SignedTransaction,
     TxInput,
     TxOutput,
     estimate_fee_sats,
     estimate_transaction_size,
+    parse_transaction,
     sign_transaction,
 )
 
@@ -137,13 +139,36 @@ class WalletAccount:
         indexer,
         receiving_address_count: int = 20,
         change_address_count: int = 20,
+        verify_utxos: bool = True,
     ):
         self.wallet = wallet
         self.indexer = indexer
         self.receiving_address_count = receiving_address_count
         self.change_address_count = change_address_count
+        for name, count in (
+            ("receiving_address_count", receiving_address_count),
+            ("change_address_count", change_address_count),
+        ):
+            if (
+                not isinstance(count, int)
+                or isinstance(count, bool)
+                or count < 0
+                or count > 10_000
+            ):
+                raise MazaValidationError(
+                    f"{name} must be an integer from 0 to 10000"
+                )
+        self.verify_utxos = verify_utxos
         self._send_cache: dict[str, tuple[str, SignedTransaction | Exception]] = {}
-        self._send_lock = threading.Lock()
+        self._send_lock = threading.RLock()
+        self._pending_outpoints: set[tuple[str, int]] = set()
+
+    @staticmethod
+    def _outpoint_key(txid: str, vout: int) -> tuple[str, int]:
+        return (txid.lower(), vout)
+
+    def clear_pending_spends(self) -> None:
+        self._pending_outpoints.clear()
 
     def _address_map(self) -> dict[str, tuple[int, int]]:
         addresses = {}
@@ -173,7 +198,10 @@ class WalletAccount:
                         key_chain=key_chain,
                         height=item.get("height"),
                     ))
-        return utxos
+        return [
+            utxo for utxo in utxos
+            if self._outpoint_key(utxo.txid, utxo.vout) not in self._pending_outpoints
+        ]
 
     def get_balance_sats(self) -> int:
         return sum(utxo.value_sats for utxo in self.get_utxos())
@@ -225,6 +253,23 @@ class WalletAccount:
         utxos=None,
         change_key_index: int = 0,
     ) -> SignedTransaction:
+        with self._send_lock:
+            return self._create_transaction_locked(
+                to_address=to_address,
+                amount_maza=amount_maza,
+                fee_rate_per_k=fee_rate_per_k,
+                utxos=utxos,
+                change_key_index=change_key_index,
+            )
+
+    def _create_transaction_locked(
+        self,
+        to_address: str,
+        amount_maza: str,
+        fee_rate_per_k: int = 10_000,
+        utxos=None,
+        change_key_index: int = 0,
+    ) -> SignedTransaction:
         amount_sats = parse_maza_to_sats(amount_maza)
         if amount_sats <= 0:
             raise MazaValidationError("amount must be greater than zero")
@@ -232,12 +277,33 @@ class WalletAccount:
             raise MazaValidationError("amount is below the P2PKH dust threshold")
         if amount_sats > MAX_MONEY_SATS:
             raise MazaValidationError("amount exceeds MAX_MONEY")
-        available = [self._coerce_utxo(item) for item in (utxos if utxos is not None else self.get_utxos())]
+        if (
+            not isinstance(fee_rate_per_k, int)
+            or isinstance(fee_rate_per_k, bool)
+            or fee_rate_per_k < MIN_FEE_RATE_PER_K
+        ):
+            raise MazaValidationError("fee rate is below the network minimum")
+        if (
+            not isinstance(change_key_index, int)
+            or isinstance(change_key_index, bool)
+            or change_key_index < 0
+            or change_key_index >= self.change_address_count
+        ):
+            raise MazaValidationError("change key index is outside the change window")
+        available = [
+            utxo
+            for utxo in (
+                self._coerce_utxo(item)
+                for item in (utxos if utxos is not None else self.get_utxos())
+            )
+            if self._outpoint_key(utxo.txid, utxo.vout)
+            not in self._pending_outpoints
+        ]
         if not available:
             raise MazaValidationError("no spendable UTXOs")
 
         fee_guess = estimate_fee_sats(estimate_transaction_size(1, 2), fee_rate_per_k)
-        for _ in range(6):
+        for _ in range(10):
             selected = self._select_utxos(available, amount_sats + fee_guess)
             total = sum(item.value_sats for item in selected)
             for item in selected:
@@ -245,17 +311,17 @@ class WalletAccount:
                     raise MazaValidationError(
                         "UTXO address does not match its key path"
                     )
+                if self.verify_utxos:
+                    self._verify_utxo(item)
             change_address = self.wallet.get_address(change_key_index, 1)
             payment_script = p2pkh_script_from_address(to_address, self.wallet.network)
             change_script = p2pkh_script_from_address(change_address, self.wallet.network)
             change = total - amount_sats - fee_guess
             outputs = [TxOutput(amount_sats, payment_script)]
-            dust_folded = False
             if change >= DUST_THRESHOLD_SATS:
                 outputs.append(TxOutput(change, change_script))
             else:
                 change = 0
-                dust_folded = True
             inputs = [
                 TxInput(
                     txid=item.txid,
@@ -271,16 +337,46 @@ class WalletAccount:
                 for item in selected
             ]
             signed = self.wallet.sign_transaction(inputs, outputs)
-            actual_fee = estimate_fee_sats(len(bytes.fromhex(signed.raw_hex)), fee_rate_per_k)
+            required_fee = estimate_fee_sats(
+                len(bytes.fromhex(signed.raw_hex)),
+                fee_rate_per_k,
+            )
             effective_fee = total - amount_sats - change
             if effective_fee > MAX_FEE_SATS:
                 raise MazaValidationError("fee exceeds MazaCore maximum")
-            if (dust_folded and effective_fee >= actual_fee) or (
-                not dust_folded and effective_fee == actual_fee
-            ):
+            if effective_fee >= required_fee:
+                for tx_input in signed.inputs:
+                    self._pending_outpoints.add(
+                        self._outpoint_key(tx_input.txid, tx_input.vout)
+                    )
                 return signed
-            fee_guess = actual_fee
+            fee_guess = required_fee
         raise MazaValidationError("fee calculation did not converge")
+
+    def _verify_utxo(self, utxo: WalletUtxo) -> None:
+        try:
+            raw = self.indexer.get_transaction(utxo.txid)
+            parsed = parse_transaction(raw["hex"])
+        except Exception as exc:
+            raise MazaValidationError(
+                f"could not verify UTXO {utxo.txid}:{utxo.vout}"
+            ) from exc
+        if parsed.txid.lower() != utxo.txid.lower():
+            raise MazaValidationError("UTXO txid does not match its raw transaction")
+        if utxo.vout >= len(parsed.outputs):
+            raise MazaValidationError("UTXO vout is out of range")
+        output = parsed.outputs[utxo.vout]
+        expected_script = p2pkh_script_from_address(
+            utxo.address,
+            self.wallet.network,
+        )
+        if (
+            output.value_sats != utxo.value_sats
+            or output.script_pubkey != expected_script
+        ):
+            raise MazaValidationError(
+                "UTXO value or script does not match its raw transaction"
+            )
 
     def _send_fingerprint(
         self,

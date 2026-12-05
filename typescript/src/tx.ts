@@ -6,6 +6,7 @@ import { MazaValidationError } from "./errors.js";
 export const DUST_THRESHOLD_SATS = 546n;
 export const MAX_FEE_SATS = 10_000_000n;
 export const FALLBACK_FEE_RATE_PER_K = 10_000n;
+export const MIN_FEE_RATE_PER_K = 1_000n;
 export const MAX_STANDARD_TX_SIZE = 100_000;
 export const MAX_MONEY_SATS = 240_000_000_000_000_000n;
 
@@ -437,10 +438,15 @@ export function estimateFeeSats(
   sizeBytes: bigint,
   ratePerK: bigint = FALLBACK_FEE_RATE_PER_K,
 ): bigint {
+  if (typeof sizeBytes !== "bigint" || typeof ratePerK !== "bigint") {
+    throw new MazaValidationError("fee size and rate must be integers");
+  }
   if (sizeBytes < 0n || sizeBytes > BigInt(MAX_STANDARD_TX_SIZE)) {
     throw new MazaValidationError("transaction size outside standard range");
   }
-  if (ratePerK < 0n) throw new MazaValidationError("fee rate cannot be negative");
+  if (ratePerK < MIN_FEE_RATE_PER_K) {
+    throw new MazaValidationError("fee rate is below the network minimum");
+  }
   return (sizeBytes * ratePerK) / 1000n;
 }
 

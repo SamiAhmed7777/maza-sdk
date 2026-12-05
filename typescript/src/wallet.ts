@@ -12,8 +12,11 @@ import {
   DUST_THRESHOLD_SATS,
   MAX_FEE_SATS,
   MAX_MONEY_SATS,
+  MIN_FEE_RATE_PER_K,
+  bytesToHex,
   estimateFeeSats,
   estimateTransactionSize,
+  parseTransaction,
   signTransaction as signRawTransaction,
   type SignedTransaction,
   type TxInput,
@@ -36,6 +39,8 @@ export interface WalletAccountOptions {
   indexer: MazaIndexer;
   receivingAddressCount?: number;
   changeAddressCount?: number;
+  /** Verify each spent UTXO against its raw transaction before signing. */
+  verifyUtxos?: boolean;
 }
 
 export interface WalletUtxo extends Utxo {
@@ -157,17 +162,37 @@ export class WalletAccount {
   readonly indexer: MazaIndexer;
   readonly receivingAddressCount: number;
   readonly changeAddressCount: number;
+  readonly verifyUtxos: boolean;
   private readonly sendCache = new Map<
     string,
     { fingerprint: string; promise: Promise<SignedTransaction> }
   >();
   private sendQueue: Promise<unknown> = Promise.resolve();
+  private createQueue: Promise<unknown> = Promise.resolve();
+  private readonly pendingOutpoints = new Set<string>();
 
   constructor(options: WalletAccountOptions) {
     this.wallet = options.wallet;
     this.indexer = options.indexer;
     this.receivingAddressCount = options.receivingAddressCount ?? 20;
     this.changeAddressCount = options.changeAddressCount ?? 20;
+    for (const [name, count] of [
+      ["receivingAddressCount", this.receivingAddressCount],
+      ["changeAddressCount", this.changeAddressCount],
+    ] as const) {
+      if (!Number.isInteger(count) || count < 0 || count > 10_000) {
+        throw new MazaValidationError(`${name} must be an integer from 0 to 10000`);
+      }
+    }
+    this.verifyUtxos = options.verifyUtxos ?? true;
+  }
+
+  private outpointKey(txid: string, vout: number): string {
+    return `${txid.toLowerCase()}:${vout}`;
+  }
+
+  clearPendingSpends(): void {
+    this.pendingOutpoints.clear();
   }
 
   private addressMap(): Map<string, { keyIndex: number; keyChain: number }> {
@@ -195,7 +220,9 @@ export class WalletAccount {
         }
       }
     }
-    return utxos;
+    return utxos.filter(
+      (utxo) => !this.pendingOutpoints.has(this.outpointKey(utxo.txid, utxo.vout)),
+    );
   }
 
   async getBalanceSats(): Promise<bigint> {
@@ -219,6 +246,14 @@ export class WalletAccount {
   }
 
   async createTransaction(options: CreateTransactionOptions): Promise<SignedTransaction> {
+    const request = this.createQueue.then(() => this.createTransactionLocked(options));
+    this.createQueue = request.catch(() => undefined);
+    return request;
+  }
+
+  private async createTransactionLocked(
+    options: CreateTransactionOptions,
+  ): Promise<SignedTransaction> {
     const amountSats = parseMazaToSats(options.amountMaza);
     if (amountSats <= 0n) throw new MazaValidationError("amount must be greater than zero");
     if (amountSats < DUST_THRESHOLD_SATS) {
@@ -228,30 +263,41 @@ export class WalletAccount {
       throw new MazaValidationError("amount exceeds MAX_MONEY");
     }
     const feeRate = options.feeRatePerK ?? 10_000n;
+    if (typeof feeRate !== "bigint" || feeRate < MIN_FEE_RATE_PER_K) {
+      throw new MazaValidationError("fee rate is below the network minimum");
+    }
     const changeKeyIndex = options.changeKeyIndex ?? 0;
-    const available = options.utxos ?? await this.getUtxos();
+    if (
+      !Number.isInteger(changeKeyIndex) ||
+      changeKeyIndex < 0 ||
+      changeKeyIndex >= this.changeAddressCount
+    ) {
+      throw new MazaValidationError("change key index is outside the change window");
+    }
+    const available = (options.utxos ?? await this.getUtxos()).filter(
+      (utxo) => !this.pendingOutpoints.has(this.outpointKey(utxo.txid, utxo.vout)),
+    );
     if (!available.length) throw new MazaValidationError("no spendable UTXOs");
 
     let feeGuess = estimateFeeSats(estimateTransactionSize(1, 2), feeRate);
-    for (let attempt = 0; attempt < 6; attempt++) {
+    for (let attempt = 0; attempt < 10; attempt++) {
       const selected = this.selectUtxos(available, amountSats + feeGuess);
       const total = selected.reduce((sum, utxo) => sum + utxo.valueSats, 0n);
       for (const utxo of selected) {
         if (this.wallet.getAddress(utxo.keyIndex, utxo.keyChain) !== utxo.address) {
           throw new MazaValidationError("UTXO address does not match its key path");
         }
+        if (this.verifyUtxos) await this.verifyUtxo(utxo);
       }
       const changeAddress = this.wallet.getAddress(changeKeyIndex, 1);
       const paymentScript = p2pkhScriptFromAddress(options.toAddress, this.wallet.network);
       const changeScript = p2pkhScriptFromAddress(changeAddress, this.wallet.network);
       let change = total - amountSats - feeGuess;
       const outputs: TxOutput[] = [{ valueSats: amountSats, scriptPubKey: paymentScript }];
-      let dustFolded = false;
       if (change >= DUST_THRESHOLD_SATS) {
         outputs.push({ valueSats: change, scriptPubKey: changeScript });
       } else {
         change = 0n;
-        dustFolded = true;
       }
       const inputs: TxInput[] = selected.map((utxo) => ({
         txid: utxo.txid,
@@ -262,17 +308,45 @@ export class WalletAccount {
         keyChain: utxo.keyChain,
       }));
       const signed = this.wallet.signTransaction(inputs, outputs);
-      const actualFee = estimateFeeSats(BigInt(signed.rawHex.length / 2), feeRate);
+      const requiredFee = estimateFeeSats(BigInt(signed.rawHex.length / 2), feeRate);
       const effectiveFee = total - amountSats - change;
       if (effectiveFee > MAX_FEE_SATS) {
         throw new MazaValidationError("fee exceeds MazaCore maximum");
       }
-      if (dustFolded ? effectiveFee >= actualFee : effectiveFee === actualFee) {
+      if (effectiveFee >= requiredFee) {
+        for (const input of signed.inputs) {
+          this.pendingOutpoints.add(this.outpointKey(input.txid, input.vout));
+        }
         return signed;
       }
-      feeGuess = actualFee;
+      feeGuess = requiredFee;
     }
     throw new MazaValidationError("fee calculation did not converge");
+  }
+
+  private async verifyUtxo(utxo: WalletUtxo): Promise<void> {
+    let transaction;
+    try {
+      transaction = await this.indexer.getTransaction(utxo.txid);
+    } catch (error) {
+      throw new MazaValidationError(
+        `could not verify UTXO ${utxo.txid}:${utxo.vout}`,
+        { cause: error },
+      );
+    }
+    const parsed = parseTransaction(transaction.hex);
+    if (parsed.txid.toLowerCase() !== utxo.txid.toLowerCase()) {
+      throw new MazaValidationError("UTXO txid does not match its raw transaction");
+    }
+    const output = parsed.outputs[utxo.vout];
+    if (!output) throw new MazaValidationError("UTXO vout is out of range");
+    const expectedScript = p2pkhScriptFromAddress(utxo.address, this.wallet.network);
+    if (
+      output.valueSats !== utxo.valueSats ||
+      bytesToHex(output.scriptPubKey) !== bytesToHex(expectedScript)
+    ) {
+      throw new MazaValidationError("UTXO value or script does not match its raw transaction");
+    }
   }
 
   private sendFingerprint(options: SendOptions): string {
@@ -327,7 +401,7 @@ export class WalletAccount {
       const key = options.idempotencyKey;
       this.sendCache.set(key, { fingerprint, promise: request });
       request.catch((error) => {
-        if (error instanceof MazaValidationError) {
+        if (!(error instanceof MazaBroadcastError)) {
           const cached = this.sendCache.get(key);
           if (cached?.promise === request) this.sendCache.delete(key);
         }
