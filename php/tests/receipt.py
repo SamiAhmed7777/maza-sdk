@@ -23,9 +23,12 @@ class Receipt(BaseHTTPRequestHandler):
 
     def reply(self):
         assert self.headers['Authorization'] == 'Bearer synthetic-only'
+        data = json.dumps(self.server.receipt).encode()
         self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(json.dumps(self.server.receipt).encode())
+        self.wfile.write(data)
 
 with tempfile.TemporaryDirectory() as tmp, HTTPServer(('127.0.0.1', 0), Receipt) as server:
     cert, key = tmp + '/cert', tmp + '/key'
