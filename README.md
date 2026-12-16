@@ -1,5 +1,7 @@
 # MAZA SDK
 
+[PHP merchant client and WooCommerce checkout](php/README.md) use hosted MazaPay invoices.
+
 TypeScript/JavaScript and Python SDKs for integrating **MAZA payments** and
 **self-custodial MAZA wallets** into other software.
 

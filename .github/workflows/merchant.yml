@@ -1,0 +1,64 @@
+name: Hosted MAZA checkout
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  checkout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: SamiAhmed7777/mazapay
+          ref: 36c3b47c878198bc08ba36b325093c2fd8bdfd64
+          path: bridge
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: curl, mysqli
+          tools: wp-cli
+          coverage: none
+      - name: Check PHP and block registration
+        run: |
+          find php -name '*.php' -exec php -l {} \; | tee lint.log
+          ! grep -q 'Errors parsing' lint.log
+          node php/tests/blocks.js
+      - name: Create disposable WooCommerce store
+        run: |
+          sudo systemctl start mysql
+          mysql -uroot -proot -e 'CREATE DATABASE mazatest;'
+          mkdir store
+          cp -r php/maza-pay /tmp/maza-pay
+          cd store
+          wp core download
+          wp config create --dbname=mazatest --dbuser=root --dbpass=root
+          wp config set WP_ENVIRONMENT_TYPE local
+          wp config set DISABLE_WP_CRON true --raw
+          wp core install --url=http://localhost --title=Test --admin_user=fixture --admin_password="$(openssl rand -hex 20)" --admin_email=test@example.invalid --skip-email
+          wp plugin install woocommerce --activate
+          wp config set WP_HTTP_BLOCK_EXTERNAL true --raw
+          cp -r /tmp/maza-pay wp-content/plugins/
+          wp plugin list
+          wp plugin activate maza-pay
+          wp plugin is-active maza-pay
+          wp option update woocommerce_mazapay_settings '{"enabled":"yes"}' --format=json
+      - name: Mock checkout and synthetic HTTPS settlement
+        run: |
+          export WP_TEST_ROOT="$PWD/store"
+          PYTHONPATH=bridge:bridge/tests python php/tests/bridge.py
+          python php/tests/receipt.py
+      - run: cd php && zip -r ../maza-pay.zip maza-pay
+      - uses: actions/upload-artifact@v4
+        with:
+          name: maza-pay-test-build
+          path: maza-pay.zip
