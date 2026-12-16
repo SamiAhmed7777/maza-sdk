@@ -48,7 +48,10 @@ jobs:
           wp plugin install woocommerce --activate
           wp config set WP_HTTP_BLOCK_EXTERNAL true --raw
           cp -r /tmp/maza-pay wp-content/plugins/
+          wp plugin list
           wp plugin activate maza-pay
+          wp plugin is-active maza-pay
+          wp option update woocommerce_mazapay_settings '{"enabled":"yes"}' --format=json
       - name: Mock checkout and synthetic HTTPS settlement
         run: |
           export WP_TEST_ROOT="$PWD/store"

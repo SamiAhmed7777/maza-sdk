@@ -7,9 +7,8 @@ add_filter('pre_wp_mail', '__return_true');
 function verify($v) { if (!$v) throw new Exception('Failed WooCommerce assertion'); }
 verify(wp_get_environment_type() === 'local');
 if ($argc === 1) {
-    update_option('woocommerce_mazapay_settings', ['enabled'=>'yes']);
     $gateway = WC()->payment_gateways()->payment_gateways()['mazapay'];
-    $gateway->enabled = 'yes';
+    verify($gateway->is_available());
     $order = wc_create_order();
     $order->set_currency('USD');
     $order->set_total('250.00');
