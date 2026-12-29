@@ -25,6 +25,15 @@ import {
 import type { MazaIndexer, Utxo } from "./indexer.js";
 import { parseMazaToSats } from "./money.js";
 
+const MAX_BIP32_INDEX = 0x7fffffff;
+
+function validatePathIndex(value: number, name: string): void {
+  // BIP32 reserves the high bit for hardening.
+  if (!Number.isInteger(value) || value < 0 || value > MAX_BIP32_INDEX) {
+    throw new MazaValidationError(`${name} must be an integer from 0 to ${MAX_BIP32_INDEX}`);
+  }
+}
+
 export type DerivationScheme = "bip44" | "mazacore";
 
 export interface WalletOptions {
@@ -92,11 +101,9 @@ export class Wallet {
       throw new MazaValidationError("seed must be 16..64 bytes");
     }
     const network = options.network ?? MAINNET;
-    const account = options.account ?? 0;
-    if (!Number.isInteger(account) || account < 0) {
-      throw new MazaValidationError("account must be a non-negative integer");
-    }
-    const derivation = options.derivation ?? "bip44";
+    const account = options.account === undefined ? 0 : options.account;
+    validatePathIndex(account, "account");
+    const derivation = options.derivation === undefined ? "bip44" : options.derivation;
     if (derivation !== "bip44" && derivation !== "mazacore") {
       throw new MazaValidationError("unknown derivation scheme");
     }
@@ -104,15 +111,16 @@ export class Wallet {
   }
 
   private nodeAt(keyChain: number, keyIndex: number): HDKey {
-    if (!Number.isInteger(keyIndex) || keyIndex < 0) {
-      throw new MazaValidationError("key index must be a non-negative integer");
-    }
+    validatePathIndex(this.account, "account");
+    validatePathIndex(keyIndex, "key index");
+    validatePathIndex(keyChain, "key chain");
     if (this.derivation === "mazacore") {
       return this.root.derive(`m/0'/0'/${keyIndex}`);
     }
-    if (!Number.isInteger(keyChain) || keyChain < 0) {
-      throw new MazaValidationError("key chain must be a non-negative integer");
+    if (this.derivation !== "bip44") {
+      throw new MazaValidationError("unknown derivation scheme");
     }
+    validatePathIndex(this.network.coinType, "coin type");
     return this.root.derive(
       `m/44'/${this.network.coinType}'/${this.account}'/${keyChain}/${keyIndex}`,
     );
@@ -139,8 +147,8 @@ export class Wallet {
   }
 
   getReceivingAddresses(count = 20): string[] {
-    if (!Number.isInteger(count) || count < 0) {
-      throw new MazaValidationError("count must be a non-negative integer");
+    if (!Number.isInteger(count) || count < 0 || count > MAX_BIP32_INDEX + 1) {
+      throw new MazaValidationError(`count must be an integer from 0 to ${MAX_BIP32_INDEX + 1}`);
     }
     return Array.from({ length: count }, (_, index) => this.getAddress(index, 0));
   }
@@ -279,7 +287,7 @@ export class WalletAccount {
     if (typeof feeRate !== "bigint" || feeRate < MIN_FEE_RATE_PER_K) {
       throw new MazaValidationError("fee rate is below the network minimum");
     }
-    const changeKeyIndex = options.changeKeyIndex ?? 0;
+    const changeKeyIndex = options.changeKeyIndex === undefined ? 0 : options.changeKeyIndex;
     if (
       !Number.isInteger(changeKeyIndex) ||
       changeKeyIndex < 0 ||
@@ -287,9 +295,11 @@ export class WalletAccount {
     ) {
       throw new MazaValidationError("change key index is outside the change window");
     }
-    const available = (options.utxos ?? await this.getUtxos()).filter(
-      (utxo) => !this.pendingOutpoints.has(this.outpointKey(utxo.txid, utxo.vout)),
-    );
+    const available = (options.utxos ?? await this.getUtxos()).filter((utxo) => {
+      validatePathIndex(utxo.keyIndex, "key index");
+      validatePathIndex(utxo.keyChain, "key chain");
+      return !this.pendingOutpoints.has(this.outpointKey(utxo.txid, utxo.vout));
+    });
     if (!available.length) throw new MazaValidationError("no spendable UTXOs");
 
     let feeGuess = estimateFeeSats(estimateTransactionSize(1, 2), feeRate);
@@ -370,7 +380,7 @@ export class WalletAccount {
         toAddress: options.toAddress,
         amountMaza: options.amountMaza,
         feeRatePerK: (options.feeRatePerK ?? 10_000n).toString(),
-        changeKeyIndex: options.changeKeyIndex ?? 0,
+        changeKeyIndex: options.changeKeyIndex === undefined ? 0 : options.changeKeyIndex,
         utxos: options.utxos?.map((utxo) => ({
           txid: utxo.txid,
           vout: utxo.vout,

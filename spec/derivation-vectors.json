@@ -1,0 +1,194 @@
+[
+  {
+    "network": "mainnet",
+    "derivation": "bip44",
+    "account": 0,
+    "keyChain": 0,
+    "keyIndex": 0,
+    "address": "MLhJ8cs5sG8YY6YcMs5rmqCV6hZjqF7LEE"
+  },
+  {
+    "network": "mainnet",
+    "derivation": "bip44",
+    "account": 0,
+    "keyChain": 0,
+    "keyIndex": 2,
+    "address": "MGnAbzXuVf3ywFBeVH3a2AprzdP61igYPU"
+  },
+  {
+    "network": "mainnet",
+    "derivation": "bip44",
+    "account": 0,
+    "keyChain": 1,
+    "keyIndex": 0,
+    "address": "MDisFtjKyRQgtsiFsE5psV52erTvPxMLS5"
+  },
+  {
+    "network": "mainnet",
+    "derivation": "bip44",
+    "account": 1,
+    "keyChain": 1,
+    "keyIndex": 2,
+    "address": "MRH8CdKn5w5ypuqjyVv8mJVP3K89BKcAAF"
+  },
+  {
+    "network": "mainnet",
+    "derivation": "bip44",
+    "account": 2147483647,
+    "keyChain": 0,
+    "keyIndex": 0,
+    "address": "MWQhgAjqFpciWcacqMjsR7iczKeRUD8NnX"
+  },
+  {
+    "network": "mainnet",
+    "derivation": "bip44",
+    "account": 0,
+    "keyChain": 2147483647,
+    "keyIndex": 0,
+    "address": "MLHywHjoDzpf2kcp4DX2qwJFUAkPuM7Bot"
+  },
+  {
+    "network": "mainnet",
+    "derivation": "bip44",
+    "account": 0,
+    "keyChain": 0,
+    "keyIndex": 2147483647,
+    "address": "MQMHmyW57aBJjvjQSEVQ1ViS5v2Y4KPDKR"
+  },
+  {
+    "network": "mainnet",
+    "derivation": "bip44",
+    "account": 2147483647,
+    "keyChain": 2147483647,
+    "keyIndex": 2147483647,
+    "address": "M9QSYaWqHHLmM4fveEDsGyW5yaJ2zUxLB7"
+  },
+  {
+    "network": "mainnet",
+    "derivation": "mazacore",
+    "account": 0,
+    "keyChain": 0,
+    "keyIndex": 0,
+    "address": "MFBUAnBYa522g3eN8RySFhRkPVUY6zTCA3"
+  },
+  {
+    "network": "mainnet",
+    "derivation": "mazacore",
+    "account": 0,
+    "keyChain": 1,
+    "keyIndex": 0,
+    "address": "MFBUAnBYa522g3eN8RySFhRkPVUY6zTCA3"
+  },
+  {
+    "network": "mainnet",
+    "derivation": "mazacore",
+    "account": 1,
+    "keyChain": 1,
+    "keyIndex": 2,
+    "address": "MNT5D9aLJ8iRu78kZrRhjK5kXREiPtpE3G"
+  },
+  {
+    "network": "mainnet",
+    "derivation": "mazacore",
+    "account": 2147483647,
+    "keyChain": 2147483647,
+    "keyIndex": 2147483647,
+    "address": "MSFZ7wkwqjRNKKZhncdbfCWiuKj8RHvATs"
+  },
+  {
+    "network": "testnet",
+    "derivation": "bip44",
+    "account": 0,
+    "keyChain": 0,
+    "keyIndex": 0,
+    "address": "cdYDYkC2r7jqcZquHojyCbYP1sMapXBSLU"
+  },
+  {
+    "network": "testnet",
+    "derivation": "bip44",
+    "account": 0,
+    "keyChain": 0,
+    "keyIndex": 2,
+    "address": "cZd627rrUWfH1iUwRDhgSwAkuoAw6mi7wN"
+  },
+  {
+    "network": "testnet",
+    "derivation": "bip44",
+    "account": 0,
+    "keyChain": 1,
+    "keyIndex": 0,
+    "address": "cWZng24GxH1yyM1YoAjwJFQva2FmRnoEAs"
+  },
+  {
+    "network": "testnet",
+    "derivation": "bip44",
+    "account": 1,
+    "keyChain": 1,
+    "keyIndex": 2,
+    "address": "ci83ckej4nhGuP92uSaFC4qGxUuzC2VtVG"
+  },
+  {
+    "network": "testnet",
+    "derivation": "bip44",
+    "account": 2147483647,
+    "keyChain": 0,
+    "keyIndex": 0,
+    "address": "coFd6J4nEgE1b5sumJPyqt4WuVSGRUkMuo"
+  },
+  {
+    "network": "testnet",
+    "derivation": "bip44",
+    "account": 0,
+    "keyChain": 2147483647,
+    "keyIndex": 0,
+    "address": "cd8uMR4kCrRx7Dv6zAB9Ghe9PLYErb7tvo"
+  },
+  {
+    "network": "testnet",
+    "derivation": "bip44",
+    "account": 0,
+    "keyChain": 0,
+    "keyIndex": 2147483647,
+    "address": "chCDC6q26RnbpQ2hNB9WSG4L15pP72uCDP"
+  },
+  {
+    "network": "testnet",
+    "derivation": "bip44",
+    "account": 2147483647,
+    "keyChain": 2147483647,
+    "keyIndex": 2147483647,
+    "address": "cSFMxhqnG8x4RXyDaAsyhjqytk5t4YsWVP"
+  },
+  {
+    "network": "testnet",
+    "derivation": "mazacore",
+    "account": 0,
+    "keyChain": 0,
+    "keyIndex": 0,
+    "address": "cY2PauWVYvdKkWwf4NdYgTmeJfGP7GvHSF"
+  },
+  {
+    "network": "testnet",
+    "derivation": "mazacore",
+    "account": 0,
+    "keyChain": 1,
+    "keyIndex": 0,
+    "address": "cY2PauWVYvdKkWwf4NdYgTmeJfGP7GvHSF"
+  },
+  {
+    "network": "testnet",
+    "derivation": "mazacore",
+    "account": 1,
+    "keyChain": 1,
+    "keyIndex": 2,
+    "address": "cfHzdGuHGzKiyaS3Vo5pA5ReSb2ZSpJwWu"
+  },
+  {
+    "network": "testnet",
+    "derivation": "mazacore",
+    "account": 2147483647,
+    "keyChain": 2147483647,
+    "keyIndex": 2147483647,
+    "address": "cj6UY55tpb2fPnrziZHi5xrcpVWyWPNoxn"
+  }
+]

@@ -32,6 +32,16 @@ from .tx import (
 )
 
 
+_MAX_BIP32_INDEX = 0x7FFFFFFF
+
+
+def _validate_path_index(value: int, name: str) -> None:
+    # BIP32 reserves the high bit for hardening; never let numeric input
+    # select it implicitly or introduce extra path components.
+    if type(value) is not int or not 0 <= value <= _MAX_BIP32_INDEX:
+        raise MazaValidationError(f"{name} must be an integer from 0 to {_MAX_BIP32_INDEX}")
+
+
 @dataclass
 class WalletUtxo:
     txid: str
@@ -45,6 +55,7 @@ class WalletUtxo:
 
 class Wallet:
     def __init__(self, root, network: Network, account: int, derivation: str):
+        _validate_path_index(account, "account")
         self._root = root
         self.network = network
         self.account = account
@@ -80,8 +91,7 @@ class Wallet:
         account: int = 0,
         derivation: str = "bip44",
     ) -> "Wallet":
-        if not isinstance(account, int) or account < 0:
-            raise MazaValidationError("account must be a non-negative integer")
+        _validate_path_index(account, "account")
         if derivation not in ("bip44", "mazacore"):
             raise MazaValidationError("unknown derivation scheme")
         if not isinstance(seed, (bytes, bytearray)) or not 16 <= len(seed) <= 64:
@@ -89,12 +99,14 @@ class Wallet:
         return cls(Bip32Slip10Secp256k1.FromSeed(bytes(seed)), network, account, derivation)
 
     def _node_at(self, key_chain: int, key_index: int):
-        if not isinstance(key_index, int) or key_index < 0:
-            raise MazaValidationError("key index must be a non-negative integer")
+        _validate_path_index(self.account, "account")
+        _validate_path_index(key_index, "key index")
+        _validate_path_index(key_chain, "key chain")
         if self.derivation == "mazacore":
             return self._root.DerivePath(f"m/0'/0'/{key_index}")
-        if not isinstance(key_chain, int) or key_chain < 0:
-            raise MazaValidationError("key chain must be a non-negative integer")
+        if self.derivation != "bip44":
+            raise MazaValidationError("unknown derivation scheme")
+        _validate_path_index(self.network.coin_type, "coin type")
         return self._root.DerivePath(
             f"m/44'/{self.network.coin_type}'/{self.account}'/{key_chain}/{key_index}"
         )
@@ -116,8 +128,8 @@ class Wallet:
         )
 
     def get_receiving_addresses(self, count: int = 20) -> list[str]:
-        if not isinstance(count, int) or count < 0:
-            raise MazaValidationError("count must be a non-negative integer")
+        if type(count) is not int or not 0 <= count <= _MAX_BIP32_INDEX + 1:
+            raise MazaValidationError(f"count must be an integer from 0 to {_MAX_BIP32_INDEX + 1}")
         return [self.get_address(index, 0) for index in range(count)]
 
     def sign_transaction(self, inputs, outputs) -> SignedTransaction:
@@ -217,6 +229,8 @@ class WalletAccount:
     @staticmethod
     def _coerce_utxo(value) -> WalletUtxo:
         if isinstance(value, WalletUtxo):
+            _validate_path_index(value.key_index, "key index")
+            _validate_path_index(value.key_chain, "key chain")
             return value
         if not isinstance(value, dict):
             raise MazaValidationError("UTXO must be a mapping")
@@ -229,14 +243,16 @@ class WalletAccount:
                 "UTXO is missing wallet ownership fields; use "
                 "WalletAccount.get_utxos() or supply address, key_index, key_chain"
             )
+        _validate_path_index(value["key_index"], "key index")
+        _validate_path_index(value["key_chain"], "key chain")
         try:
             return WalletUtxo(
                 txid=str(value["txid"]),
                 vout=int(value["vout"]),
                 value_sats=int(value["value_sats"]),
                 address=str(value["address"]),
-                key_index=int(value["key_index"]),
-                key_chain=int(value["key_chain"]),
+                key_index=value["key_index"],
+                key_chain=value["key_chain"],
                 height=value.get("height"),
             )
         except (TypeError, ValueError) as exc:
