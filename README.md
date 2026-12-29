@@ -206,6 +206,10 @@ before doing anything else.
   coin type 13).
 - Optional `derivation: "mazacore"` / `derivation="mazacore"` uses the legacy
   desktop-wallet path `m/0'/0'/<index>`.
+- Account, chain and address index must be integers from 0 to 2,147,483,647
+  (the BIP32 high bit is reserved for hardening). The legacy path continues
+  to ignore valid account and chain values. Invalid components, including
+  numeric strings and booleans, are rejected rather than coerced.
 - Mainnet: P2PKH version 50, P2SH version 9, WIF version 224, bech32 HRP
   `maza`. Testnet: 88, 188, 239, `tmaza`.
 - Transactions are legacy version-1 P2PKH with `SIGHASH_ALL`, RFC6979

@@ -11,6 +11,15 @@
   Java `TxBuilder` implementation, not by either SDK. Both SDKs must reproduce
   `rawHex` byte-for-byte.
 
+## `derivation-vectors.json`
+
+Public-seed recovery addresses using the same BIP39 seed in `vectors.json`.
+Recorded from the unchanged TypeScript SDK and independently verified by the
+unchanged Python SDK at base commit `f7e25819acadf751947d254a26760fe56a4e8f6b`.
+The vectors cover both networks, both derivation schemes, receive/change,
+nonzero accounts and the maximum valid component (2,147,483,647).
+Legacy account and chain values remain ignored for valid inputs.
+
 ## `fixtures/sent-tx-raw.json`
 
 A real mainnet MAZA transaction captured by the mobile wallet's self-custody
