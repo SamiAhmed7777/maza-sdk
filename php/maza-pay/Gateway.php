@@ -68,6 +68,66 @@ final class Gateway extends \WC_Payment_Gateway {
         return $fresh;
     }
 
+    // Shared by checkout and cron. The options table's unique name serializes
+    // first acquisition. Replace expired rows only if the observed owner still
+    // matches. Always read from SQL, never the WordPress options cache.
+    private const LEASE_SECONDS = 300;
+
+    private static function acquire(int $id): ?string {
+        global $wpdb;
+        $name = "mazapay_busy_$id";
+        $now = (int)$wpdb->get_var('SELECT UNIX_TIMESTAMP()');
+        if ($now <= 0) {
+            return null;
+        }
+        $owner = $now . ':' . bin2hex(random_bytes(16));
+        $inserted = $wpdb->query($wpdb->prepare(
+            "INSERT IGNORE INTO $wpdb->options (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
+            $name, $owner
+        ));
+        if ($inserted === 0) {
+            $old = $wpdb->get_var($wpdb->prepare(
+                "SELECT option_value FROM $wpdb->options WHERE option_name = %s", $name
+            ));
+            // Also accept the previous gateway's plain Unix timestamp.
+            if (!is_string($old) || !preg_match('/^([1-9][0-9]{0,10})(?::[a-f0-9]{32})?$/D', $old, $m)
+                || (int)$m[1] + self::LEASE_SECONDS > $now) {
+                return null;
+            }
+            $inserted = $wpdb->query($wpdb->prepare(
+                "UPDATE $wpdb->options SET option_value = %s WHERE option_name = %s AND BINARY option_value = %s",
+                $owner, $name, $old
+            ));
+        }
+        if ($inserted !== 1) {
+            return null;
+        }
+        wp_cache_delete($name, 'options');
+        wp_cache_delete('notoptions', 'options');
+        return $owner;
+    }
+
+    private static function owns(int $id, string $owner): bool {
+        global $wpdb;
+        return (bool)$wpdb->get_var($wpdb->prepare(
+            "SELECT 1 FROM $wpdb->options WHERE option_name = %s AND BINARY option_value = %s
+             AND UNIX_TIMESTAMP() < %d",
+            "mazapay_busy_$id", $owner, (int)$owner + self::LEASE_SECONDS
+        ));
+    }
+
+    private static function release(int $id, string $owner): void {
+        global $wpdb;
+        $name = "mazapay_busy_$id";
+        // A delayed worker must never delete its successor's lease.
+        if ($wpdb->query($wpdb->prepare(
+            "DELETE FROM $wpdb->options WHERE option_name = %s AND BINARY option_value = %s",
+            $name, $owner
+        )) === 1) {
+            wp_cache_delete($name, 'options');
+        }
+    }
+
     private static function schedule(int $id): void {
         if (!wp_next_scheduled('mazapay_check', [$id])
             && !wp_schedule_single_event(time() + 60, 'mazapay_check', [$id])) {
@@ -77,8 +137,8 @@ final class Gateway extends \WC_Payment_Gateway {
 
     public function process_payment($order_id) {
         $id = (int)$order_id;
-        $lock = "mazapay_busy_$id";
-        if (!add_option($lock, time(), '', false)) {
+        $owner = self::acquire($id);
+        if ($owner === null) {
             return ['result' => 'failure'];
         }
         try {
@@ -107,24 +167,27 @@ final class Gateway extends \WC_Payment_Gateway {
             ];
             $order->update_meta_data('_mazapay_invoice', $invoice);
             $order->set_status('on-hold');
-            if (!$order->save()) {
+            if (!self::owns($id, $owner) || !$order->save()) {
                 throw new \RuntimeException('Order save failed.');
             }
             // Save hooks may also change the order before the customer receives a URL.
             $this->checkout_order($order, $binding, $invoice, ['on-hold']);
+            if (!self::owns($id, $owner)) {
+                throw new \RuntimeException('Checkout lease lost.');
+            }
             self::schedule($id);
             return ['result' => 'success', 'redirect' => $r['pay_url']];
         } catch (\Throwable $e) {
             wc_add_notice('MazaPay checkout unavailable. Contact the store before paying.', 'error');
             return ['result' => 'failure'];
         } finally {
-            delete_option($lock);
+            self::release($id, $owner);
         }
     }
 
     public static function check(int $id): void {
-        $lock = "mazapay_busy_$id";
-        if (!add_option($lock, time(), '', false)) {
+        $owner = self::acquire($id);
+        if ($owner === null) {
             self::schedule($id);
             return;
         }
@@ -153,7 +216,7 @@ final class Gateway extends \WC_Payment_Gateway {
                     && self::terms($order, $client)[2] === $binding && $r['usd_amount'] === $usd
                     && ($r['memo'] ?? null) === "WooCommerce order #$id") {
                     if (Client::confirmed($r) && $r['confirmations'] >= $saved['minimum']) {
-                        if (!$order->payment_complete($r['txid'])) {
+                        if (!self::owns($id, $owner) || !$order->payment_complete($r['txid'])) {
                             self::schedule($id);
                         }
                         return;
@@ -164,11 +227,15 @@ final class Gateway extends \WC_Payment_Gateway {
                     }
                 }
             }
+            if (!self::owns($id, $owner)) {
+                self::schedule($id);
+                return;
+            }
             $order->update_meta_data('_mazapay_review', 'yes');
             $order->save();
             $order->add_order_note('MazaPay requires manual review. Check for simulation, expiry or changed terms before fulfillment.');
         } finally {
-            delete_option($lock);
+            self::release($id, $owner);
         }
     }
 }

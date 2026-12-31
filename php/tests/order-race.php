@@ -44,6 +44,45 @@ if ($action === 'start') {
 }
 $o = wc_get_order((int)$argv[4]);
 if (!$o || $o->get_meta('_race_test') !== $nonce) exit(6);
+if ($case === 'lease') {
+    $id = $o->get_id();
+    $name = "mazapay_busy_$id";
+    $value = get_option($name, '');
+    $gateway = new Gateway();
+    $gateway->enabled = 'yes';
+    switch ($action) {
+        case 'contend':
+            $result = $gateway->process_payment($id);
+            Gateway::check($id);
+            if (!$value || $result !== ['result' => 'failure'] || get_option($name) !== $value
+                || !wp_next_scheduled('mazapay_check', [$id])) exit(8);
+            break;
+        case 'recover':
+            // Age only the synthetic row instead of sleeping for five minutes.
+            if (!preg_match('/^[0-9]+:[a-f0-9]{32}$/D', $value)) exit(9);
+            update_option($name, (time() - 600) . ':' . explode(':', $value)[1], false);
+            if ($gateway->process_payment($id)['result'] !== 'success' || get_option($name)) exit(10);
+            break;
+        case 'legacy':
+            if ($value || !add_option($name, time(), '', false)) exit(11);
+            if ($gateway->process_payment($id) !== ['result' => 'failure']) exit(12);
+            update_option($name, time() - 600, false);
+            Gateway::check($id);
+            if (get_option($name)) exit(13);
+            break;
+        case 'replace':
+            if (!$value || !update_option($name, time() . ':' . str_repeat('f', 32), false)) exit(14);
+            break;
+        case 'verify':
+            if (!str_ends_with($value, ':' . str_repeat('f', 32)) || !$o->has_status('pending')
+                || $o->get_meta('_mazapay_invoice') || wp_next_scheduled('mazapay_check', [$id])) exit(15);
+            break;
+        default:
+            exit(16);
+    }
+    echo 'ok';
+    exit;
+}
 if ($action === 'edit') {
     match ($case) {
         'cancel' => $o->set_status('cancelled'),
