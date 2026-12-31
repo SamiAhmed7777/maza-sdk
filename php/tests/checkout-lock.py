@@ -50,7 +50,7 @@ if not __debug__ or len(sys.argv) != 3:
 link = 'l' * 22
 with HTTPServer(('127.0.0.1', 0), Mock) as server:
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    for root in sys.argv[1:]:
+    for storage, root in zip(('legacy', 'HPOS'), sys.argv[1:]):
         env = dict(os.environ, MAZA_TEST_WP=root, MAZAPAY_MODE='mock', NO_PROXY='*', no_proxy='*',
                    MAZAPAY_URL=f'http://127.0.0.1:{server.server_port}', MAZAPAY_MERCHANT_TOKEN='fixture')
         for crash in (True, False):
@@ -73,14 +73,14 @@ with HTTPServer(('127.0.0.1', 0), Mock) as server:
                     assert posts.get_nowait() == original
                     worker('legacy', oid)
                     assert reads.qsize() == 1
-                    print('PASS crash, contention, cron retry, idempotent recovery and legacy lock', flush=True)
+                    print('PASS', storage, 'crash, contention, cron retry, idempotent recovery and legacy lock', flush=True)
                 else:
                     worker('replace', oid)
                     resume.set()
                     result = json.loads(proc.communicate(timeout=20)[0])
                     assert proc.returncode == 0 and result[1] == {'result': 'failure'}
                     worker('verify', oid)
-                    print('PASS late worker cannot save, redirect or release successor', flush=True)
+                    print('PASS', storage, 'late worker cannot save, redirect or release successor', flush=True)
                 assert posts.empty()
             finally:
                 resume.set()

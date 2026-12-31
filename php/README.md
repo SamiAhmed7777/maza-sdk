@@ -58,3 +58,7 @@ The second script kills only its own fixture process and ages synthetic leases.
 python3 php/tests/order-race.py /path/to/legacy /path/to/hpos
 python3 php/tests/checkout-lock.py /path/to/legacy /path/to/hpos
 ```
+
+The Hosted MAZA checkout workflow runs both scripts on pull requests and pushes
+to main. It uses separate disposable WordPress tables for legacy storage and
+cached HPOS. Either script failing stops the job before packaging.
