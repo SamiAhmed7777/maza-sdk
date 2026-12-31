@@ -43,6 +43,31 @@ final class Gateway extends \WC_Payment_Gateway {
         return [$key, $usd, $binding];
     }
 
+    private static function fresh_order($order): \WC_Order {
+        $id = $order->get_id();
+        // Bypass the factory cache and evict only this order's legacy and HPOS data.
+        wp_cache_delete($id, 'posts');
+        wp_cache_delete($id, 'post_meta');
+        $store = $order->get_data_store();
+        if (method_exists($store, 'has_callable') && $store->has_callable('clear_cached_data')) {
+            $store->clear_cached_data([$id]);
+        }
+        $fresh = new \WC_Order($id);
+        $fresh->read_meta_data(true);
+        return $fresh;
+    }
+
+    private function checkout_order($order, string $binding, $invoice, array $statuses): \WC_Order {
+        $fresh = self::fresh_order($order);
+        if (!$this->is_available() || !$fresh->has_status($statuses)
+            || $fresh->get_meta('_mazapay_review')
+            || $fresh->get_meta('_mazapay_invoice') !== $invoice
+            || self::terms($fresh, self::client())[2] !== $binding) {
+            throw new \RuntimeException('Order changed during checkout.');
+        }
+        return $fresh;
+    }
+
     private static function schedule(int $id): void {
         if (!wp_next_scheduled('mazapay_check', [$id])
             && !wp_schedule_single_event(time() + 60, 'mazapay_check', [$id])) {
@@ -58,7 +83,9 @@ final class Gateway extends \WC_Payment_Gateway {
         }
         try {
             $order = wc_get_order($id);
-            if (!$this->is_available() || !$order || !$order->has_status(['pending','on-hold','failed'])) {
+            $eligible = ['pending', 'on-hold', 'failed'];
+            if (!$this->is_available() || !$order || !$order->has_status($eligible)
+                || $order->get_meta('_mazapay_review')) {
                 throw new \RuntimeException();
             }
             $client = self::client();
@@ -72,12 +99,19 @@ final class Gateway extends \WC_Payment_Gateway {
                 || !in_array($r['order_status'] ?? null, [null, 'awaiting'], true)) {
                 throw new \RuntimeException();
             }
-            $order->update_meta_data('_mazapay_invoice', $previous ?: [
+            // Another writer can edit the order while create() waits. Never reprice its response.
+            $order = $this->checkout_order($order, $binding, $previous, $eligible);
+            $invoice = $previous ?: [
                 'id' => $r['link_id'], 'binding' => $binding, 'until' => time() + 2 * DAY_IN_SECONDS,
                 'minimum' => $r['confirmations_required'],
-            ]);
+            ];
+            $order->update_meta_data('_mazapay_invoice', $invoice);
             $order->set_status('on-hold');
-            $order->save();
+            if (!$order->save()) {
+                throw new \RuntimeException('Order save failed.');
+            }
+            // Save hooks may also change the order before the customer receives a URL.
+            $this->checkout_order($order, $binding, $invoice, ['on-hold']);
             self::schedule($id);
             return ['result' => 'success', 'redirect' => $r['pay_url']];
         } catch (\Throwable $e) {
@@ -105,13 +139,14 @@ final class Gateway extends \WC_Payment_Gateway {
                     $client = self::client();
                     [, $usd, $binding] = self::terms($order, $client);
                     $r = $client->get($saved['id']);
+                    // Reload failures must not let verification use the pre-request snapshot.
+                    $order = self::fresh_order($order);
                 } catch (\Throwable $e) {
                     self::schedule($id);
                     return;
                 }
-                // Re-read after the network request in case the store edited the order.
-                $order = wc_get_order($id);
-                if (!$order || !$order->has_status('on-hold') || $order->get_payment_method() !== 'mazapay') {
+                if (!$order->has_status('on-hold') || $order->get_payment_method() !== 'mazapay'
+                    || $order->get_meta('_mazapay_review')) {
                     return;
                 }
                 if ($saved === $order->get_meta('_mazapay_invoice') && $saved['binding'] === $binding
