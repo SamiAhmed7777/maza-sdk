@@ -57,6 +57,8 @@ jobs:
           export WP_TEST_ROOT="$PWD/store"
           PYTHONPATH=bridge:bridge/tests python php/tests/bridge.py
           python php/tests/receipt.py
+      - name: Checkout races and lock recovery on legacy storage and cached HPOS
+        run: bash php/tests/checkout-recovery-ci.sh
       - run: cd php && zip -r ../maza-pay.zip maza-pay
       - uses: actions/upload-artifact@v4
         with:
